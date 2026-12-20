@@ -87,30 +87,19 @@
       />
 
       <template v-if="!trees.length">
-        <template v-for="item in visibleItems" :key="item.type === 'slug' ? 'slug-' + item.slug : item.session.sessionId">
-          <SlugGroup
-            v-if="item.type === 'slug'"
-            :slug="item.slug"
-            :sessions="item.sessions"
-            :active-pty-ids="activePtyIds"
-            :active-session-id="activeSessionId"
-            :session-busy-state="sessionBusyState"
-            :attention-sessions="attentionSessions"
-            :response-ready-sessions="responseReadySessions"
-            @open="(s) => $emit('open', s)"
-            @archive-all="(sessions) => $emit('archive-sessions', sessions)"
-          />
-          <SessionItem
-            v-else
-            :session="item.session"
-            :is-active="activeSessionId === item.session.sessionId"
-            :is-running="activePtyIds.has(item.session.sessionId)"
-            :is-busy="sessionBusyState.get(item.session.sessionId) || false"
-            :is-attention="attentionSessions.has(item.session.sessionId)"
-            :is-response-ready="responseReadySessions.has(item.session.sessionId)"
-            @open="$emit('open', item.session)"
-          />
-        </template>
+        <SessionForks
+          v-for="item in visibleItems"
+          :key="item.session.slug || item.session.sessionId"
+          :session="item.session"
+          :forks="item.forks"
+          :show-all="filtered"
+          :active-pty-ids="activePtyIds"
+          :active-session-id="activeSessionId"
+          :session-busy-state="sessionBusyState"
+          :attention-sessions="attentionSessions"
+          :response-ready-sessions="responseReadySessions"
+          @open="(s) => $emit('open', s)"
+        />
 
         <div
           v-if="olderItems.length > 0"
@@ -122,30 +111,19 @@
         </div>
 
         <template v-if="showOlder">
-          <template v-for="item in olderItems" :key="item.type === 'slug' ? 'slug-' + item.slug : item.session.sessionId">
-            <SlugGroup
-              v-if="item.type === 'slug'"
-              :slug="item.slug"
-              :sessions="item.sessions"
-              :active-pty-ids="activePtyIds"
-              :active-session-id="activeSessionId"
-              :session-busy-state="sessionBusyState"
-              :attention-sessions="attentionSessions"
-              :response-ready-sessions="responseReadySessions"
-              @open="(s) => $emit('open', s)"
-              @archive-all="(sessions) => $emit('archive-sessions', sessions)"
-            />
-            <SessionItem
-              v-else
-              :session="item.session"
-              :is-active="activeSessionId === item.session.sessionId"
-              :is-running="activePtyIds.has(item.session.sessionId)"
-              :is-busy="sessionBusyState.get(item.session.sessionId) || false"
-              :is-attention="attentionSessions.has(item.session.sessionId)"
-              :is-response-ready="responseReadySessions.has(item.session.sessionId)"
-              @open="$emit('open', item.session)"
-            />
-          </template>
+          <SessionForks
+            v-for="item in olderItems"
+            :key="item.session.slug || item.session.sessionId"
+            :session="item.session"
+            :forks="item.forks"
+            :show-all="filtered"
+            :active-pty-ids="activePtyIds"
+            :active-session-id="activeSessionId"
+            :session-busy-state="sessionBusyState"
+            :attention-sessions="attentionSessions"
+            :response-ready-sessions="responseReadySessions"
+            @open="(s) => $emit('open', s)"
+          />
         </template>
       </template>
     </div>
@@ -154,11 +132,11 @@
 
 <script setup>
 import { computed, ref } from 'vue';
-import SessionItem from './SessionItem.vue';
-import SlugGroup from './SlugGroup.vue';
+import SessionForks from './SessionForks.vue';
 import ProjectAvatar from './ProjectAvatar.vue';
 import SbIcon from './SbIcon.vue';
 import { filterSessions } from '../session-filter.js';
+import { groupForks } from '../session-forks.js';
 import TreeName from './TreeName.vue';
 
 const props = defineProps({
@@ -234,7 +212,7 @@ function toggle() { collapsed.value = !collapsed.value; }
 
 const showOlder = ref(false);
 
-// Build mixed items list: individual sessions + slug groups
+// One item per conversation, its forks inside it — session-forks.js.
 const allItems = computed(() => {
   // Shared with the board — see src/vue/session-filter.js.
   const sessions = filterSessions(props.project.sessions, {
@@ -246,40 +224,17 @@ const allItems = computed(() => {
     activePtyIds: props.activePtyIds,
   });
 
-  // Group by slug
-  const slugMap = new Map();
-  const ungrouped = [];
-  for (const s of sessions) {
-    if (s.slug) {
-      if (!slugMap.has(s.slug)) slugMap.set(s.slug, []);
-      slugMap.get(s.slug).push(s);
-    } else {
-      ungrouped.push(s);
-    }
-  }
-
-  const items = [];
-
-  for (const s of ungrouped) {
-    const running = props.activePtyIds.has(s.sessionId);
-    const sortName = (s.name || s.summary || s.sessionId).toLowerCase();
-    const sortTime = new Date(s.modified).getTime();
-    items.push({ type: 'session', session: s, sortName, sortTime, pinned: !!s.starred, running });
-  }
-
-  for (const [slug, slugSessions] of slugMap) {
-    if (slugSessions.length === 1) {
-      const s = slugSessions[0];
-      const sortName = (s.name || s.summary || s.sessionId).toLowerCase();
-      const sortTime = new Date(s.modified).getTime();
-      items.push({ type: 'session', session: s, sortName, sortTime, pinned: !!s.starred, running: props.activePtyIds.has(s.sessionId) });
-    } else {
-      const hasRunning = slugSessions.some(s => props.activePtyIds.has(s.sessionId));
-      const hasPinned = slugSessions.some(s => s.starred);
-      const mostRecentTime = Math.max(...slugSessions.map(s => new Date(s.modified).getTime()));
-      items.push({ type: 'slug', slug, sessions: slugSessions, sortName: slug.toLowerCase(), sortTime: mostRecentTime, pinned: hasPinned, running: hasRunning });
-    }
-  }
+  const items = groupForks(sessions, props.activePtyIds).map(({ session, forks }) => {
+    const all = [session, ...forks];
+    return {
+      session,
+      forks,
+      sortName: (session.name || session.summary || session.sessionId).toLowerCase(),
+      sortTime: Math.max(...all.map(s => new Date(s.modified).getTime())),
+      pinned: all.some(s => s.starred),
+      running: all.some(s => props.activePtyIds.has(s.sessionId)),
+    };
+  });
 
   // Sort: running+pinned > running > pinned > alphabetical (stable, no reordering during active sessions)
   items.sort((a, b) => {
@@ -292,9 +247,12 @@ const allItems = computed(() => {
   return items;
 });
 
+const filtered = computed(() =>
+  !!(props.showStarredOnly || props.showRunningOnly || props.showTodayOnly || props.searchMatchIds)
+);
+
 const visibleItems = computed(() => {
-  const anyFilter = props.showStarredOnly || props.showRunningOnly || props.showTodayOnly || props.searchMatchIds;
-  if (anyFilter) return allItems.value;
+  if (filtered.value) return allItems.value;
   const ageCutoff = Date.now() - props.sessionMaxAgeDays * 86400000;
   let count = 0;
   return allItems.value.filter(item => {
@@ -307,8 +265,8 @@ const visibleItems = computed(() => {
 });
 
 const olderItems = computed(() => {
-  const visIds = new Set(visibleItems.value.map(i => i.type === 'slug' ? 'slug-' + i.slug : i.session.sessionId));
-  return allItems.value.filter(i => !visIds.has(i.type === 'slug' ? 'slug-' + i.slug : i.session.sessionId));
+  const visible = new Set(visibleItems.value);
+  return allItems.value.filter(i => !visible.has(i));
 });
 
 async function archiveAll() {

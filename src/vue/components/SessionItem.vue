@@ -71,6 +71,19 @@
           >
             <SbIcon name="bot" :size="11" />{{ runningAgents }}
           </span>
+          <!-- Other sessions forked from the same conversation, under this row
+               once it is clicked — see SessionForks.vue. -->
+          <button
+            v-if="forkCount"
+            type="button"
+            class="session-fork-count"
+            :class="{ open: forksOpen }"
+            :disabled="forksFixed"
+            :aria-expanded="forksOpen"
+            :aria-label="forkHint"
+            :data-tooltip="forkHint"
+            @click.stop="$emit('toggle-forks')"
+          ><SbIcon name="git-fork" :size="11" />{{ forkCount }}</button>
         </div>
       </div>
 
@@ -119,11 +132,21 @@ const props = defineProps({
   isBusy: Boolean,
   isAttention: Boolean,
   isResponseReady: Boolean,
+  forkCount: { type: Number, default: 0 },
+  forksOpen: Boolean,
+  // Every fork is on screen for a reason of its own: nothing to fold.
+  forksFixed: Boolean,
 });
 
 // Everything else a row can do lives in SessionMenu, which calls the app.js
 // bridge directly rather than emitting up through the list.
-defineEmits(['open']);
+defineEmits(['open', 'toggle-forks']);
+
+const forkHint = computed(() => {
+  const n = `${props.forkCount} fork${props.forkCount > 1 ? 's' : ''} of this conversation`;
+  if (props.forksFixed) return n;
+  return props.forksOpen ? `Hide ${n}` : `Show ${n}`;
+});
 
 // Kept in the store by App.vue's poller — see store.subagentCounts.
 const runningAgents = computed(() => store.subagentCounts.get(props.session.sessionId) || 0);

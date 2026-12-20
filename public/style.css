@@ -276,7 +276,7 @@ body { display: flex; flex-direction: column; }
 .grid-card-stop-btn, .vsh-stop,
 .project-archive-btn, .project-new-btn, .project-settings-btn,
 .project-card-new-btn, .project-card-del-btn,
-.account-edit-btn, .account-row-del, .slug-group-archive-btn,
+.account-edit-btn, .account-row-del,
 .worktree-new-btn, .worktree-hide-btn, .schedule-play-btn,
 .viewer-toolbar-copy-path,
 .terminal-search-bar button {
@@ -311,7 +311,7 @@ body { display: flex; flex-direction: column; }
 .grid-card-stop-btn, .vsh-stop,
 .project-archive-btn, .project-new-btn, .project-settings-btn,
 .project-card-new-btn, .project-card-del-btn,
-.account-edit-btn, .account-row-del, .slug-group-archive-btn,
+.account-edit-btn, .account-row-del,
 .worktree-new-btn, .worktree-hide-btn, .schedule-play-btn,
 .viewer-toolbar-copy-path,
 .terminal-search-bar button {
@@ -331,7 +331,7 @@ body { display: flex; flex-direction: column; }
 .project-archive-btn:hover, .project-new-btn:hover,
 .project-settings-btn:hover, .project-card-new-btn:hover,
 .project-card-del-btn:hover, .account-edit-btn:hover,
-.account-row-del:hover, .slug-group-archive-btn:hover,
+.account-row-del:hover,
 .worktree-new-btn:hover, .worktree-hide-btn:hover,
 .schedule-play-btn:hover, .viewer-toolbar-copy-path:hover,
 .terminal-search-bar button:hover {
@@ -356,7 +356,7 @@ body { display: flex; flex-direction: column; }
 .project-archive-btn > svg, .project-new-btn > svg,
 .project-settings-btn > svg, .project-card-new-btn > svg,
 .project-card-del-btn > svg, .account-edit-btn > svg,
-.account-row-del > svg, .slug-group-archive-btn > svg,
+.account-row-del > svg,
 .worktree-new-btn > svg, .worktree-hide-btn > svg,
 .schedule-play-btn > svg, .viewer-toolbar-copy-path > svg {
   display: block;
@@ -369,7 +369,7 @@ body { display: flex; flex-direction: column; }
 .pv-save-btn, .pv-dialog-cancel, .settings-reset-btn,
 .file-panel-accept-btn, .file-panel-reject-btn,
 #file-panel-actions button,
-.sessions-more-toggle, .slug-group-more,
+.sessions-more-toggle,
 .pv-gen-style-btn, .pv-mr-link,
 .new-session-cancel-btn, .btn-green, .accounts-add-btn,
 .add-project-browse-btn, .projects-add-btn,
@@ -409,7 +409,7 @@ body { display: flex; flex-direction: column; }
 }
 
 /* ---- Text buttons: pill (filter chips, "+N older", worktree tabs) -- */
-.sessions-more-toggle, .slug-group-more,
+.sessions-more-toggle,
 .pv-gen-style-btn, .pv-mr-link {
   height: var(--hit-xs);
   padding: 0 var(--space-3);
@@ -439,7 +439,7 @@ body { display: flex; flex-direction: column; }
 .project-archive-btn:focus-visible, .project-new-btn:focus-visible,
 .project-settings-btn:focus-visible, .project-card-new-btn:focus-visible,
 .project-card-del-btn:focus-visible, .account-edit-btn:focus-visible,
-.account-row-del:focus-visible, .slug-group-archive-btn:focus-visible,
+.account-row-del:focus-visible,
 .worktree-new-btn:focus-visible, .worktree-hide-btn:focus-visible,
 .schedule-play-btn:focus-visible, .viewer-toolbar-copy-path:focus-visible,
 .panel-section-btn:focus-visible, .account-open-btn:focus-visible,
@@ -449,7 +449,6 @@ body { display: flex; flex-direction: column; }
 .pv-save-btn:focus-visible, .pv-dialog-cancel:focus-visible,
 .settings-reset-btn:focus-visible, .file-panel-accept-btn:focus-visible,
 .file-panel-reject-btn:focus-visible, .sessions-more-toggle:focus-visible,
-.slug-group-more:focus-visible,
 .pv-gen-style-btn:focus-visible, .pv-mr-link:focus-visible,
 .new-session-cancel-btn:focus-visible, .btn-green:focus-visible,
 .accounts-add-btn:focus-visible, .add-project-browse-btn:focus-visible,
@@ -464,7 +463,7 @@ body { display: flex; flex-direction: column; }
 .project-new-btn:disabled, .project-settings-btn:disabled,
 .project-card-new-btn:disabled, .project-card-del-btn:disabled,
 .account-edit-btn:disabled, .account-row-del:disabled,
-.slug-group-archive-btn:disabled, .worktree-new-btn:disabled,
+.worktree-new-btn:disabled,
 .worktree-hide-btn:disabled, .schedule-play-btn:disabled,
 
 .panel-section-btn:disabled, .account-open-btn:disabled,
@@ -1271,6 +1270,10 @@ body { display: flex; flex-direction: column; }
 }
 
 .worktree-header {
+  /* As tall as its buttons from the start: they show on hover, and the row must
+     not grow under the pointer. */
+  box-sizing: border-box;
+  min-height: calc(var(--hit-xs) + 2 * var(--space-1));
   padding: var(--space-1) var(--space-3);
   font-size: var(--text-2xs);
   font-weight: var(--weight-semibold);
@@ -1373,121 +1376,29 @@ body { display: flex; flex-direction: column; }
   background: color-mix(in srgb, var(--orange-500) 8%, transparent);
 }
 
-/* ---- Slug groups ---- */
-.slug-group-header {
-  padding: 0 var(--space-3);
-  cursor: pointer;
-  user-select: none;
-}
-.slug-group-header .slug-group-row {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-3);
-  border-radius: var(--radius-sm);
-  transition: background var(--duration-fast) var(--ease-standard);
-  border-left: none;
-}
-.slug-group-header:hover .slug-group-row {
-  background: var(--surface-card-hover);
-}
-.slug-group-expand {
-  flex-shrink: 0;
-  width: 26px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-top: var(--space-1);
-}
-.slug-group-expand .arrow {
-  font-size: var(--text-2xs);
-  color: var(--orange-500);
-  transition: transform var(--duration-base) var(--ease-standard);
-  display: inline-block;
-}
-.slug-group:not(.collapsed) .arrow { transform: rotate(90deg); }
-.slug-group-info {
-  flex: 1;
-  min-width: 0;
-}
-.slug-group-name {
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  line-height: var(--leading-normal);
-  font-weight: var(--weight-medium);
-}
-.slug-group-meta {
-  font-size: var(--text-2xs);
-  font-family: var(--font-mono);
-  color: var(--text-tertiary);
-  margin-top: 2px;
-  font-weight: var(--weight-regular);
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.slug-group-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  display: none;
-}
-.slug-group-dot.running {
-  display: inline-block;
-  background: var(--status-running);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--status-running) 35%, transparent);
-  animation: pulse-dot 2s ease-in-out infinite;
-}
-.slug-group-count {
-  font-size: var(--text-2xs);
-  background: color-mix(in srgb, var(--orange-500) 15%, transparent);
-  color: var(--orange-500);
-  padding: 1px var(--space-2);
-  border-radius: var(--radius-sm);
-  font-weight: var(--weight-semibold);
-}
-.slug-group-archive-btn {
-  flex-shrink: 0;
-  opacity: 0;
-  margin-top: var(--space-1);
-}
+/* ---- Forks of a session, under its row ---- */
+.session-forks { padding-left: var(--space-5); }
 
-.slug-group-header:hover .slug-group-archive-btn {
-  opacity: 1;
-}
-
-.slug-group-archive-btn:hover {
-  background: color-mix(in srgb, var(--indigo-400) 10%, transparent);
-  color: var(--indigo-400);
-}
-
-.slug-group.collapsed .slug-group-sessions { display: none; }
-.slug-group.collapsed .slug-group-older { display: none; }
-.slug-group-more {
-  margin: 2px var(--space-3) var(--space-2) var(--space-6);
-  color: var(--text-tertiary);
-  user-select: none;
-  display: none;
-  background: var(--surface-card);
-  border: 1px solid var(--border-subtle);
-}
-/* inline-flex, not inline-block: this is a pill from the shared role above and
-   needs the flex centring to keep its label off the baseline. */
-.slug-group.collapsed .slug-group-more {
+.session-fork-count {
   display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  font: inherit;
+  cursor: pointer;
 }
-.slug-group-more:hover {
-  color: var(--orange-500);
-  background: color-mix(in srgb, var(--orange-500) 8%, transparent);
+.session-fork-count:not(:disabled):hover,
+.session-fork-count.open:not(:disabled) {
+  background: var(--border-subtle);
+  color: var(--text-secondary);
 }
-.slug-group-sessions {
-  border-left: 1px solid var(--border-subtle);
-  margin-left: var(--space-7);
-  padding-left: 0;
-}
+.session-fork-count:disabled { cursor: default; }
+.session-fork-count:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
 
 /* ---- Session items ---- */
 .session-item {

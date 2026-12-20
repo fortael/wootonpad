@@ -628,12 +628,6 @@ function updateRunningIndicators() {
     window.vueSidebar?.clearNotifications(id);
   }
 
-  // Update slug group running dots
-  document.querySelectorAll('.slug-group').forEach(group => {
-    const hasRunning = group.querySelector('.session-item.has-running-pty') !== null;
-    const dot = group.querySelector('.slug-group-dot');
-    if (dot) dot.classList.toggle('running', hasRunning);
-  });
   // Update grid cards via Vue
   for (const [sid] of gridCards) {
     const running = activePtyIds.has(sid);
