@@ -108,6 +108,9 @@ const TITLE_WINDOW_MESSAGES = 12;
  */
 const TITLE_QUIET_MS = 5_000;
 
+/** How long a first turn may plausibly run, counted from the session's start. */
+const TITLE_FIRST_TURN_MS = 15 * 60_000;
+
 /**
  * Is this session's name still being decided?
  *
@@ -137,6 +140,11 @@ export function titlePending(session, busy, now = Date.now()) {
   if (session.name || session.aiTitle) return false;
   const messages = session.messageCount || 0;
   if (messages < 1 || messages > TITLE_WINDOW_MESSAGES) return false;
+  // The title comes in the first turn or not at all — on this machine 35 of
+  // 37 titles landed then. A session opened again hours later and asked one
+  // more thing is not about to get one, however few its messages.
+  const born = new Date(session.created).getTime();
+  if (Number.isFinite(born) && now - born > TITLE_FIRST_TURN_MS) return false;
   if (busy) return true;
   const touched = new Date(session.modified).getTime();
   if (!Number.isFinite(touched)) return false;

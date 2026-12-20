@@ -172,3 +172,12 @@ test('a session with nothing said in it has nothing to attribute', () => {
   assert.equal(titleSource(null), null);
   assert.equal(titleSource({ summary: '' }), null);
 });
+
+// "Ping", answered, then asked one more thing hours later: the bar came back
+// on every turn, for a title that was never coming.
+test('a session from hours ago is not waiting for its title', () => {
+  const AT = Date.parse('2026-12-20T21:34:22Z');
+  const old = { summary: 'Ping', messageCount: 8, created: '2026-12-20T17:45:56Z', modified: '2026-12-20T21:34:21Z' };
+  assert.equal(titlePending(old, true, AT), false);
+  assert.equal(titlePending({ ...old, created: '2026-12-20T21:30:00Z' }, true, AT), true);
+});

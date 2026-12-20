@@ -55,7 +55,10 @@ const EVENT_STATE = {
   PreCompact: 'running',
   PostCompact: 'running',      // unless the user asked for it — see apply()
   SubagentStart: 'running',
-  SubagentStop: 'running',     // the parent turn is still going
+  // Not a move: inside a turn it is already running, and after one it is the
+  // CLI's own side query (the next-message suggestion) ending, which used to
+  // put a finished session back to "Working".
+  SubagentStop: null,
   StopFailure: 'idle',         // turn died on an API error — idle, not busy
   SessionEnd: 'exited',
 };

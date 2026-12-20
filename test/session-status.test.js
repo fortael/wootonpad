@@ -208,3 +208,15 @@ test('an automatic compact happens mid-turn, and the turn carries on', () => {
   t.apply({ session_id: 'a', hook_event_name: 'PostCompact', trigger: 'auto', compact_summary: '…' });
   assert.equal(t.get('a').state, 'running');
 });
+
+// The CLI's next-message suggestion runs after the turn and ends with a
+// SubagentStop of its own: a finished session went back to "Working".
+test('a SubagentStop after the turn ended leaves the session idle', () => {
+  const { SessionStatusTracker } = require('../session-status');
+  const t = new SessionStatusTracker();
+  for (const hook_event_name of ['UserPromptSubmit', 'SubagentStart', 'SubagentStop']) t.apply({ session_id: 's', hook_event_name });
+  assert.equal(t.get('s').state, 'running');
+  t.apply({ session_id: 's', hook_event_name: 'Stop' });
+  t.apply({ session_id: 's', hook_event_name: 'SubagentStop' });
+  assert.equal(t.get('s').state, 'idle');
+});
