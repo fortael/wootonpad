@@ -1281,7 +1281,7 @@ setTimeout(() => {
     }
     window._setReduceMotion?.(global.reduceMotion === true);
     window._setUnreadCounters?.(global.unreadCounters === true);
-    window._setTaskBaseUrl?.(global.taskBaseUrl);
+    window._setTaskBaseUrl?.(global.taskBaseUrl, global.gitlabBaseUrl);
     window._setBuddyPrompts?.(global.buddyPrompts);
     window._setBuddyDesign?.(global.buddyDesign);
   }
@@ -1301,8 +1301,11 @@ window._setUnreadCounters = (val) => {
   if (window.vueStore) window.vueStore.unreadCounters = val === true;
 };
 
-window._setTaskBaseUrl = (url) => {
-  if (window.vueStore) window.vueStore.taskBaseUrl = url || '';
+// Where task numbers (DEV-1) and merge request numbers (!27) lead.
+window._setTaskBaseUrl = (url, gitlab) => {
+  if (!window.vueStore) return;
+  window.vueStore.taskBaseUrl = url || '';
+  window.vueStore.gitlabBaseUrl = gitlab || '';
 };
 
 window._setBuddyDesign = (id) => {

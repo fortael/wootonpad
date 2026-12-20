@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { splitTasks, taskKeys, taskUrl, describeLink, cleanLink, expandLink, workOf, openedRequests, requestIsIn } = require('../work-links');
+const { splitTasks, taskKeys, requestKeys, requestUrl, refUrl, taskUrl, describeLink, cleanLink, expandLink, workOf, openedRequests, requestIsIn } = require('../work-links');
 
 const MR = 'https://gitlab.com/group/sub/app/-/merge_requests/42';
 
@@ -49,6 +49,9 @@ test('a number typed by hand becomes a link when it is known where it leads', ()
   assert.equal(expandLink('!42', { remotes: ['ssh://git@gitlab.com:2222/group/sub/app.git'] }).url, MR);
   assert.equal(expandLink('#7', { remotes: ['https://github.com/o/r.git'] }).url, 'https://github.com/o/r/pull/7');
   assert.ok(expandLink('!42', { remotes: ['git@work:group/app.git'] }).error);
+  assert.equal(expandLink('!42', { gitlab: 'https://gitlab.com', remotes: ['git@work:group/sub/app.git'] }).url, MR);
+  assert.equal(expandLink('group/sub/app!42', { gitlab: 'gitlab.com' }).url, MR);
+  assert.ok(expandLink('group/sub/app!42').error);
   assert.equal(expandLink(`${MR}/diffs`).url, MR);
   for (const bad of ['', 'hello', 'javascript:alert(1)', 'https://a b']) assert.ok(expandLink(bad).error, bad);
 });
@@ -69,4 +72,34 @@ test('a request belongs to the repository its address names', () => {
   assert.ok(requestIsIn(MR, ['https://gitlab.com/Group/Sub/App']));
   assert.ok(!requestIsIn(MR, ['git@gitlab.com:group/sub/other-app.git', 'git@gitlab.com:x/myapp.git']));
   assert.ok(!requestIsIn('https://x.com', ['https://x.com']));
+});
+
+test('merge request numbers are found the way GitLab writes them', () => {
+  assert.deepEqual(requestKeys('!27 balance, workspace/game-backend!28 and a/b/c!3'), ['!27', 'workspace/game-backend!28', 'a/b/c!3']);
+  assert.deepEqual(requestKeys('wow! 27, a!2, x!!3, !0, !12a, http://h/x!4, DEV-1'), []);
+  assert.deepEqual(taskKeys('DEV-1 !27'), ['DEV-1']);
+  assert.deepEqual(splitTasks('fix !27 now'), [{ text: 'fix ' }, { text: '!27', key: '!27', request: true }, { text: ' now' }]);
+});
+
+test('a merge request opens on the GitLab site, in its own project or the named one', () => {
+  const remotes = ['git@gitlab-work:workspace/game-backend.git'];
+  const gitlab = 'https://gitlab.acme.com/';
+  assert.equal(requestUrl('!27', { gitlab, remotes }), 'https://gitlab.acme.com/workspace/game-backend/-/merge_requests/27');
+  assert.equal(requestUrl('workspace/game-client!28', { gitlab, remotes }), 'https://gitlab.acme.com/workspace/game-client/-/merge_requests/28');
+  // A page of the project, pasted for the site, is as good.
+  assert.equal(requestUrl('!27', { gitlab: 'https://gitlab.acme.com/workspace/game-backend/-/merge_requests?x=1', remotes }), 'https://gitlab.acme.com/workspace/game-backend/-/merge_requests/27');
+  assert.equal(requestUrl('!27', { remotes: ['git@gitlab.com:g/a.git'] }), 'https://gitlab.com/g/a/-/merge_requests/27');
+  assert.equal(requestUrl('!27', { remotes }), '');
+  assert.equal(requestUrl('!27', { gitlab }), '');
+  assert.equal(requestUrl('!27', { gitlab: 'javascript://x', remotes }), '');
+  assert.equal(refUrl('DEV-1', { base: 'j.co' }), 'https://j.co/browse/DEV-1');
+  assert.equal(refUrl('g/a!2', { gitlab }), 'https://gitlab.acme.com/g/a/-/merge_requests/2');
+});
+
+test('a request the label names is a link of the tree, unless it is saved already', () => {
+  const tree = { alias: 'Balance !27, g/c!3', branch: 'main', remotes: ['git@gitlab.com:g/a.git'], links: ['https://gitlab.com/g/c/-/merge_requests/3'] };
+  const { links } = workOf(tree, { gitlab: '' });
+  assert.deepEqual(links.map(l => [l.label, !!l.named]), [['!3', false], ['!27', true]]);
+  assert.equal(links[1].url, 'https://gitlab.com/g/a/-/merge_requests/27');
+  assert.equal(workOf(tree, 'https://j.co').links.length, 2);
 });

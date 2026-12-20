@@ -121,7 +121,7 @@ import GroupAvatar from './GroupAvatar.vue';
 import SessionMenu from './SessionMenu.vue';
 import SbIcon from './SbIcon.vue';
 import TaskText from './TaskText.vue';
-import { workOf, taskKeys, taskUrl } from '../../../work-links.js';
+import { workOf, taskKeys, requestKeys, refUrl } from '../../../work-links.js';
 import { treeName, treeBranch } from '../worktrees.js';
 import { sessionTitle, sessionSubtitle, sessionFirstPrompt, titlePending } from '../session-title.js';
 import { tick, fastTick } from '../time-tick.js';
@@ -134,25 +134,29 @@ const tree = computed(() => {
   const path = session.value?.projectPath;
   const own = path && store.allProjects.find(p => p.projectPath === path);
   if (!own?.tree) return null;
-  const { tasks, links } = workOf(own.tree, store.taskBaseUrl);
+  const { tasks, links } = workOf(own.tree, where.value);
   const told = own.tree.alias || links.length || tasks.some(t => t.url);
   return told || own.worktreeOf || store.allProjects.some(p => p.worktreeOf === path) ? own : null;
 });
 
-const work = computed(() => workOf(tree.value?.tree, store.taskBaseUrl));
+/** Where numbers lead: Settings → Integrations, and the tree's remotes. */
+const where = computed(() => ({ base: store.taskBaseUrl, gitlab: store.gitlabBaseUrl }));
+const work = computed(() => workOf(tree.value?.tree, where.value));
 /** Number → address, for every number the line shows. */
 const taskUrls = computed(() => {
   const t = tree.value;
   if (!t) return {};
   const saved = work.value.links.filter(l => l.kind === 'task');
-  return Object.fromEntries(taskKeys([treeName(t), t.tree.branch, t.tree.alias].join(' '))
-    .map(key => [key, saved.find(l => l.label === key)?.url || taskUrl(key, store.taskBaseUrl)]));
+  const line = [treeName(t), t.tree.branch, t.tree.alias].join(' ');
+  const at = { ...where.value, remotes: t.tree.remotes || [] };
+  return Object.fromEntries([...taskKeys(line), ...requestKeys(line)]
+    .map(key => [key, saved.find(l => l.label === key)?.url || refUrl(key, at)]));
 });
 /** The links the line does not carry already: a task can be in its text. */
 const chips = computed(() => {
   const t = tree.value;
   const said = t ? taskKeys([treeName(t), treeBranch(t), t.tree.alias].join(' ')) : [];
-  return work.value.links.filter(l => l.kind !== 'task' || !said.includes(l.label));
+  return work.value.links.filter(l => !l.named && (l.kind !== 'task' || !said.includes(l.label)));
 });
 
 function openLink(url) { window.api?.openExternal?.(url); }

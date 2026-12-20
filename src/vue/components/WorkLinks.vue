@@ -46,7 +46,7 @@
       v-model="text"
       class="settings-input sbx-work__input"
       type="text"
-      placeholder="DEV-123, !42 or a link — several at once is fine"
+      placeholder="DEV-123, !42, group/app!42 or a link — several at once is fine"
       aria-label="Tasks and merge requests to add"
       @keydown.enter.prevent="addLink"
       @keydown.esc.stop="editing = ''"
@@ -72,14 +72,15 @@ const tree = computed(() => {
 
 /** The task first — read from the label or the branch, or saved — then the rest. */
 const rows = computed(() => {
-  const { tasks, links } = workOf(tree.value, store.taskBaseUrl);
+  const { tasks, links } = workOf(tree.value, { base: store.taskBaseUrl, gitlab: store.gitlabBaseUrl });
   const read = tasks.filter(t => !links.some(l => l.label === t.key)).map(t => ({
     kind: 'task',
     label: t.key,
     url: t.url,
     note: t.url ? t.url.replace(/^https?:\/\//, '') : 'Set the Jira address in Settings → Integrations to open it',
   }));
-  const saved = links.map(l => ({ ...l, saved: true, note: l.project || l.url.replace(/^https?:\/\//, '') }));
+  // A request the label names goes with the label, and has nothing to remove.
+  const saved = links.map(l => ({ ...l, saved: !l.named, note: l.project || l.url.replace(/^https?:\/\//, '') }));
   return [...read, ...saved.filter(l => l.kind === 'task'), ...saved.filter(l => l.kind !== 'task')];
 });
 

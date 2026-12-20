@@ -913,11 +913,17 @@ const toldWork = new Map();
  * The links of a session's worktree, to go with a prompt: the first time, and
  * again when they change — another session or the user may have changed them.
  */
+/** Where task and request numbers lead: Settings → Integrations. */
+function workPlaces() {
+  const global = getSetting('global') || {};
+  return { base: global.taskBaseUrl || '', gitlab: global.gitlabBaseUrl || '' };
+}
+
 function workNote(sessionId) {
-  const base = getSetting('global')?.taskBaseUrl;
+  const where = workPlaces();
   const known = sessionProjectPaths(sessionId).map((folder) => {
     const tree = worktrees.treeAround(folder);
-    const work = tree && workLinks.workOf(tree, base);
+    const work = tree && workLinks.workOf(tree, where);
     return work && (work.tasks.length || work.links.length) ? wootonMcp.workText(tree, work) : '';
   }).filter(Boolean).join('\n\n');
   if (known === (toldWork.get(sessionId) || '')) return '';
@@ -1348,7 +1354,7 @@ function setWorkLinks(folder, { add = [], remove = [] } = {}) {
   if (!tree) return { ok: false, error: `Not in a git working tree: ${folder}` };
   if (!tree.branch) return { ok: false, error: 'No branch is checked out there to keep links with' };
   const key = `branch.${tree.branch}.${workLinks.LINK_KEY}`;
-  const known = { base: getSetting('global')?.taskBaseUrl, remotes: tree.remotes };
+  const known = { ...workPlaces(), remotes: tree.remotes };
   const given = add.map(text => workLinks.expandLink(text, known));
   const bad = given.find(g => g.error);
   if (bad) return { ok: false, error: bad.error };
@@ -3429,7 +3435,7 @@ wootonMcp.configure({
   workContext: (folder) => {
     const tree = worktrees.treeAround(canonicalProjectPath(String(folder || '').trim()));
     if (!tree) return { ok: false, error: `Not in a git working tree: ${folder}` };
-    return { ok: true, tree, work: workLinks.workOf(tree, getSetting('global')?.taskBaseUrl) };
+    return { ok: true, tree, work: workLinks.workOf(tree, workPlaces()) };
   },
   createWorktree,
   removeWorktree,
@@ -5296,6 +5302,7 @@ const SETTING_DEFAULTS = {
   // Where a task's number leads: a Jira site or board, or any address with
   // `{key}` in it — work-links.js.
   taskBaseUrl: '',
+  gitlabBaseUrl: '',
   // 'sdk'  — drive the CLI through the Agent SDK and render the conversation
   //          as structured messages: the chat.
   // 'pty'  — spawn the same CLI in a terminal. Same account, same transcript

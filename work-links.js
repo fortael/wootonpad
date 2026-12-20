@@ -15,27 +15,72 @@
 
 const LINK_KEY = 'wooton-link';
 
-// DEV-123: a Jira project key and a number, standing on its own.
-const TASK_KEY = /(?<![A-Za-z0-9])([A-Z][A-Z0-9_]+-[1-9]\d*)(?![A-Za-z0-9])/g;
+// DEV-123: a Jira project key and a number, standing on its own. Or a merge
+// request the way GitLab writes one: !27 in this repository, group/app!28 in
+// another.
+const TASK_KEY = /(?<![A-Za-z0-9])([A-Z][A-Z0-9_]+-[1-9]\d*)(?![A-Za-z0-9])|(?<![\w/.!-])((?:[\w.-]+(?:\/[\w.-]+)+)?![1-9]\d*)(?![\w!])/g;
+const REQUEST_REF = /^(?:([\w.-]+(?:\/[\w.-]+)+))?!([1-9]\d*)$/;
 // The same shape, and nobody's task.
 const NOT_A_TASK = /^(UTF|SHA|ISO|RFC|MD|AES|RSA|CVE|HTTP|ES|GPT)-/;
 
-/** A line of text cut into plain pieces and task numbers. */
+/** A line of text cut into plain pieces, task numbers and request numbers. */
 function splitTasks(text) {
   const line = String(text || '');
   const out = [];
   let from = 0;
   for (const m of line.matchAll(TASK_KEY)) {
-    if (NOT_A_TASK.test(m[1])) continue;
+    const key = m[1] || m[2];
+    if (m[1] && NOT_A_TASK.test(key)) continue;
     if (m.index > from) out.push({ text: line.slice(from, m.index) });
-    out.push({ text: m[1], key: m[1] });
-    from = m.index + m[1].length;
+    out.push(m[1] ? { text: key, key } : { text: key, key, request: true });
+    from = m.index + key.length;
   }
   if (from < line.length) out.push({ text: line.slice(from) });
   return out;
 }
 
-const taskKeys = text => [...new Set(splitTasks(text).filter(p => p.key).map(p => p.key))];
+/** The task numbers in a line. */
+const taskKeys = text => [...new Set(splitTasks(text).filter(p => p.key && !p.request).map(p => p.key))];
+/** Its request numbers, as written: !27, group/app!28. */
+const requestKeys = text => [...new Set(splitTasks(text).filter(p => p.request).map(p => p.key))];
+
+/** What was given to find a task's or a request's address with: an object, or just the tracker. */
+const whereOf = where => (typeof where === 'object' && where ? where : { base: where || '' });
+
+// git@host:group/app.git, https://host/group/app, ssh://git@host:2222/group/app.git
+const REMOTE = /^(?:https?:\/\/|ssh:\/\/)?(?:[^@/]+@)?([^/:]+)(?::\d+(?=\/))?[/:](.+?)(?:\.git)?\/?$/;
+
+/**
+ * Where a merge request lives. Its project is the one written before the `!`,
+ * else the repository's own; its site is the GitLab address from Settings,
+ * else the remote's host — which an ssh alias is not.
+ */
+function requestUrl(ref, { gitlab = '', remotes = [] } = {}) {
+  const m = String(ref || '').trim().match(REQUEST_REF);
+  if (!m) return '';
+  const at = remotes.map(r => String(r).match(REMOTE)).find(Boolean);
+  const project = m[1] || at?.[2];
+  if (!project) return '';
+  let site = String(gitlab || '').trim();
+  if (site) {
+    if (!/^[a-z]+:\/\//i.test(site)) site = `https://${site}`;
+    if (!isWebUrl(site)) return '';
+    // A project's or a page's address in it is as good as the site's.
+    site = site.replace(/[?#].*$/, '').replace(/\/-\/.*$/, '').replace(/\/+$/, '');
+    if (at?.[2] && site.toLowerCase().endsWith(`/${at[2].toLowerCase()}`)) site = site.slice(0, -at[2].length - 1);
+  } else if (at && at[1].includes('.')) {
+    site = `https://${at[1]}`;
+  } else {
+    return '';
+  }
+  return `${site}/${project}/-/merge_requests/${m[2]}`;
+}
+
+/** Where a number found in text leads: a task's, or a request's. */
+function refUrl(key, where) {
+  const w = whereOf(where);
+  return REQUEST_REF.test(key) ? requestUrl(key, w) : taskUrl(key, w.base);
+}
 
 /**
  * Where a task lives. `base` is whatever address of the tracker was at hand: a
@@ -89,28 +134,37 @@ function cleanLink(url) {
  * A link out of what was typed: an address, a task's number, or a request's as
  * `!42`. The last two need to know the tracker and the repository.
  */
-function expandLink(text, { base = '', remotes = [] } = {}) {
+function expandLink(text, { base = '', gitlab = '', remotes = [] } = {}) {
   const typed = String(text || '').trim();
   if (taskKeys(typed)[0] === typed && typed) {
     const url = taskUrl(typed, base);
     return url ? { url } : { error: `Set the Jira address in Settings → Integrations, or give the full link of ${typed}` };
   }
-  const number = typed.match(/^[!#](\d+)$/)?.[1];
-  if (number) {
-    // An ssh alias has no dot in it and is no address for a browser.
-    const at = remotes.map(r => String(r).match(/^(?:https?:\/\/|ssh:\/\/)?(?:[^@/]+@)?([^/:]+\.[^/:]+)(?::\d+(?=\/))?[/:](.+?)(?:\.git)?\/?$/)).find(Boolean);
-    if (!at) return { error: `Give the full link of ${typed}: this repository's remote does not say where it is` };
-    return { url: `https://${at[1]}/${at[2]}/${/github/i.test(at[1]) ? 'pull' : '-/merge_requests'}/${number}` };
+  // GitHub's are #7, and only ever in the repository's own.
+  const pull = typed.match(/^#(\d+)$/)?.[1];
+  const hub = pull && remotes.map(r => String(r).match(REMOTE)).find(at => at && /github/i.test(at[1]));
+  if (hub) return { url: `https://${hub[1]}/${hub[2]}/pull/${pull}` };
+  if (REQUEST_REF.test(typed) || pull) {
+    const url = requestUrl(pull ? `!${pull}` : typed, { gitlab, remotes });
+    return url ? { url } : { error: `Set the GitLab address in Settings → Integrations, or give the full link of ${typed}` };
   }
   return isWebUrl(typed) ? { url: cleanLink(typed) } : { error: `Not a link, a task number or a request number: ${typed}` };
 }
 
 /**
  * The work a tree is for. Its tasks: the ones its label names — its branch,
- * when the label names none — and every one saved by hand.
+ * when the label names none — and every one saved by hand. Its links: the
+ * saved ones, and the requests its label or branch names (`named`).
+ *
+ * `where` is the tracker's address, or `{ base, gitlab }`.
  */
-function workOf(tree, base) {
+function workOf(tree, where) {
+  const { base, gitlab } = whereOf(where);
   const links = (tree?.links || []).map(describeLink);
+  for (const key of requestKeys(`${tree?.alias || ''} ${tree?.branch || ''}`)) {
+    const url = requestUrl(key, { gitlab, remotes: tree?.remotes || [] });
+    if (url && !links.some(l => l.url === url)) links.push({ ...describeLink(url), label: key, named: true });
+  }
   const saved = links.filter(l => l.kind === 'task');
   const named = [taskKeys(tree?.alias), taskKeys(tree?.branch)].find(k => k.length) || [];
   const keys = [...new Set([...named, ...saved.map(l => l.label)])];
@@ -145,5 +199,5 @@ function requestIsIn(url, remotes) {
 }
 
 module.exports = {
-  LINK_KEY, splitTasks, taskKeys, taskUrl, isWebUrl, expandLink, describeLink, cleanLink, workOf, openedRequests, requestIsIn,
+  LINK_KEY, splitTasks, taskKeys, requestKeys, taskUrl, requestUrl, refUrl, isWebUrl, expandLink, describeLink, cleanLink, workOf, openedRequests, requestIsIn,
 };

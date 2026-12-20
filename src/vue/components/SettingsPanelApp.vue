@@ -740,6 +740,23 @@
 
           <div class="settings-section">
             <div class="settings-section-title">GitLab</div>
+            <div class="settings-field settings-field--column">
+              <div class="settings-field-info">
+                <span class="settings-label">GitLab Address</span>
+                <div class="settings-description">Where merge requests are. A number such as !27 in a worktree's label or branch then opens the request in that repository, and group/project!28 in another. Without it the repository's remote is used, unless it is an ssh alias.</div>
+              </div>
+              <div class="settings-field-control settings-field-control--full">
+                <input
+                  type="url"
+                  class="settings-input"
+                  v-model="form.gitlabBaseUrl"
+                  placeholder="https://gitlab.com"
+                  spellcheck="false"
+                  autocomplete="off"
+                >
+                <div v-if="form.gitlabBaseUrl" class="settings-description" style="align-self: flex-start">{{ requestExample ? `group/project!28 opens ${requestExample}` : 'Not a web address' }}</div>
+              </div>
+            </div>
             <div class="settings-field">
               <div class="settings-field-info">
                 <span class="settings-label">GitLab Token</span>
@@ -818,7 +835,7 @@ import { store } from '../store.js';
 import { DEFAULT_PROMPTS as BUDDY_PROMPT_DEFAULTS } from '../buddy-suggestions.js';
 import { DESIGNS, designById } from '../buddy-designs.js';
 import { modelName } from '../model-name.js';
-import { taskUrl } from '../../../work-links.js';
+import { taskUrl, requestUrl } from '../../../work-links.js';
 import PixelBuddy from './PixelBuddy.vue';
 import SbSwitch from './SbSwitch.vue';
 import SbButton from './SbButton.vue';
@@ -984,6 +1001,7 @@ const form = reactive({
   commitMessagePrompt: '',
   gitlabToken: '',
   taskBaseUrl: '',
+  gitlabBaseUrl: '',
   summaryLanguage: '',
   managerChatPrompt: '',
   managerChatStyle: '',
@@ -994,6 +1012,7 @@ const form = reactive({
 
 /** Where a number would lead, to check the address by eye. */
 const taskExample = computed(() => taskUrl('DEV-123', form.taskBaseUrl));
+const requestExample = computed(() => requestUrl('group/project!28', { gitlab: form.gitlabBaseUrl }));
 
 const mascotAbout = computed(() => designById(form.buddyDesign).about);
 
@@ -1130,6 +1149,7 @@ async function loadSettings() {
     form.commitMessagePrompt = current.commitMessagePrompt || COMMIT_MSG_PROMPT_DEFAULT;
     form.gitlabToken = current.gitlabToken || '';
     form.taskBaseUrl = current.taskBaseUrl || '';
+    form.gitlabBaseUrl = current.gitlabBaseUrl || '';
     form.summaryLanguage = current.summaryLanguage || '';
     managerChatDefault.value = (await window.api.managerChatDefaultPrompt?.().catch(() => '')) || '';
     form.managerChatPrompt = current.managerChatPrompt || managerChatDefault.value;
@@ -1203,6 +1223,7 @@ async function save() {
       commitMessagePrompt: form.commitMessagePrompt === COMMIT_MSG_PROMPT_DEFAULT ? '' : (form.commitMessagePrompt || ''),
       gitlabToken: form.gitlabToken || '',
       taskBaseUrl: form.taskBaseUrl.trim(),
+      gitlabBaseUrl: form.gitlabBaseUrl.trim(),
       summaryLanguage: form.summaryLanguage || '',
       managerChatPrompt: storedManagerPrompt(),
       managerChatStyle: storedManagerStyle(),
@@ -1227,7 +1248,7 @@ async function save() {
     window._setShowAvatars?.(settings.showAvatars);
     window._setReduceMotion?.(settings.reduceMotion);
     window._setUnreadCounters?.(settings.unreadCounters);
-    window._setTaskBaseUrl?.(settings.taskBaseUrl);
+    window._setTaskBaseUrl?.(settings.taskBaseUrl, settings.gitlabBaseUrl);
     window._setBuddyPrompts?.(settings.buddyPrompts);
     window._setBuddyDesign?.(settings.buddyDesign);
     if (window.TERMINAL_FONTS?.[settings.monoFont]) {

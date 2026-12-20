@@ -65,6 +65,7 @@ export const store = reactive({
   reduceMotion: false,
   // Where a task's number leads — work-links.js.
   taskBaseUrl: '',
+  gitlabBaseUrl: '',
   // Unread counters — see unread.js. Off unless the setting is on.
   unreadCounters: false,
   // sessionId → how many of its messages from Claude were on screen last time.
