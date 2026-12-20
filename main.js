@@ -26,7 +26,7 @@ const { startHookServer, stopHookServer } = require('./hook-server');
 const { buildHookSettings } = require('./hook-settings');
 const { SessionStatusTracker } = require('./session-status');
 const {
-  readTranscriptWindow, readSessionLandmarks, recordIndexAtTime, forgetTranscript,
+  readTranscriptWindow, readSessionLandmarks, readSessionPlan, readPlanStep, recordIndexAtTime, forgetTranscript,
 } = require('./transcript-window');
 const { createDockAttention } = require('./dock-attention');
 const { createSessionAlerts } = require('./session-alerts');
@@ -44,9 +44,11 @@ const gitStaging = require('./git-staging');
 const { probeMcpServer } = require('./mcp-probe');
 const accountNotes = require('./account-notes');
 const pluginCatalog = require('./plugin-catalog');
+const accountMods = require('./account-mods');
 const subagentTasks = require('./subagent-tasks');
 const sessionGroups = require('./session-groups');
 const wootonMcp = require('./wooton-mcp');
+const buddyMcp = require('./buddy-mcp');
 const chatAgent = require('./chat-agent');
 const { toolPolicy, sdkToolRules } = require('./tool-policy');
 const projectFiles = require('./project-files');
@@ -113,6 +115,7 @@ const {
   getMeta, getAllMeta, toggleStar, setName, setArchived, deleteSessionMeta,
   setStartedBy, inheritStartedBy, getUnreadSeen, setUnreadSeen,
   isCachePopulated, getAllCached, getCachedByFolder, getCachedFolder, getCachedSession, upsertCachedSessions,
+  setCachedContextLimit,
   deleteCachedSession, deleteCachedFolder,
   getFolderMeta, getAllFolderMeta, setFolderMeta,
   getProjectGitCache, setProjectGitCache, getAllProjectGitCounts,
@@ -842,7 +845,7 @@ function startSdkSessionFor(sessionId, projectPath, isNew, sessionOptions) {
       }
     },
 
-    onSessionId: (oldId, newId) => {
+    onSessionId: (oldId, newId, { cleared = false } = {}) => {
       inheritStartedBy(oldId, newId);
       sessionStatus.rekey(oldId, newId);
       sessionAlerts.rekey(oldId, newId);
@@ -852,8 +855,11 @@ function startSdkSessionFor(sessionId, projectPath, isNew, sessionOptions) {
       chatAgent.rekey(oldId, newId);
       const spend = getSetting(spendKey());
       if (spend?.sessionId === oldId) setSetting(spendKey(), { ...spend, sessionId: newId });
+      // `/clear`: the old conversation is finished, so it goes where finished
+      // ones go, and the same process carries on as a new session.
+      if (cleared) setArchived(oldId, 1);
       if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('session-forked', oldId, newId);
+        mainWindow.webContents.send('session-forked', oldId, newId, { cleared });
       }
     },
 
@@ -3319,6 +3325,41 @@ ipcMain.handle('buddy-memory', () => {
   return chatAgent.listMemory();
 });
 
+// --- Buddy's tools for agents outside the app ---
+// See buddy-mcp.js. Same tools, same rules as Buddy; what asks, asks here.
+const BUDDY_MCP_KEY = 'buddyMcp';
+
+async function confirmExternalTool(name, args) {
+  const detail = Object.entries(args || {})
+    .map(([key, value]) => `${key}: ${String(typeof value === 'string' ? value : JSON.stringify(value)).slice(0, 200)}`)
+    .join('\n');
+  const options = {
+    type: 'question',
+    buttons: ['Allow', 'Deny'],
+    defaultId: 1,
+    cancelId: 1,
+    message: `An agent connected over Buddy MCP wants to run “${name}”.`,
+    detail,
+  };
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+  const { response } = await (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
+  return response === 0;
+}
+
+buddyMcp.configure({
+  log,
+  load: () => getSetting(BUDDY_MCP_KEY),
+  save: value => setSetting(BUDDY_MCP_KEY, value),
+  createServer: async () => wootonMcp.externalMcpServer(managerToolPolicy(), confirmExternalTool),
+  onChange: (status) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('buddy-mcp-changed', status);
+  },
+});
+
+ipcMain.handle('buddy-mcp-status', () => buddyMcp.status());
+ipcMain.handle('buddy-mcp-set', (_event, enabled) => buddyMcp.setEnabled(!!enabled));
+ipcMain.handle('buddy-mcp-change-port', () => buddyMcp.changePort());
+
 // --- Dev: the assistant's toolset, inspectable ---
 // Settings → Assistant lists every wooton tool in a development build, and can
 // run the read-only ones against the live app — so "what can it do" and "what
@@ -4589,6 +4630,68 @@ ipcMain.handle('plugin-command', async (_event, accountId, action, options) => {
   return result;
 });
 
+// Mods are per account — the CLI reads plugins out of the account's own home —
+// and the account page offers to copy the default account's into another one.
+// The plan is read from both homes (account-mods.js); the copy is the CLI's own
+// `marketplace add` and `plugin install`, run as the target account.
+ipcMain.handle('account-mods-plan', (_event, accountId) => {
+  const account = findAccount(accountId);
+  if (!account) return { ok: false, error: 'unknown account' };
+  if (account.id === DEFAULT_ACCOUNT.id) return { ok: true, source: null, mods: [], marketplaces: [] };
+  const source = findAccount(DEFAULT_ACCOUNT.id) || DEFAULT_ACCOUNT;
+  try {
+    const plan = accountMods.copyPlan(source.configDir, account.configDir);
+    return { ok: true, source: { id: source.id, name: source.name }, ...plan };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle('account-copy-mods', async (_event, accountId) => {
+  const account = findAccount(accountId);
+  if (!account || account.id === DEFAULT_ACCOUNT.id) return { ok: false, error: 'Pick an account other than the default one.' };
+  const source = findAccount(DEFAULT_ACCOUNT.id) || DEFAULT_ACCOUNT;
+  let plan;
+  try {
+    plan = accountMods.copyPlan(source.configDir, account.configDir);
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+
+  const failed = [];
+  const badMarkets = new Set();
+  for (const market of plan.marketplaces) {
+    let argv;
+    try {
+      argv = pluginCatalog.pluginCommandArgv('add-marketplace', { source: market.source });
+    } catch (err) {
+      failed.push({ key: market.name, error: err.message });
+      badMarkets.add(market.name);
+      continue;
+    }
+    log.info('[mods]', account.id, argv.join(' '));
+    const res = await runAccountClaude(account, argv);
+    if (!res.ok) {
+      failed.push({ key: market.name, error: res.error });
+      badMarkets.add(market.name);
+    }
+  }
+
+  const copied = [];
+  for (const mod of plan.mods) {
+    if (mod.installed) continue;
+    if (!mod.copyable) { failed.push({ key: mod.key, error: 'its marketplace has no source this account can add' }); continue; }
+    if (badMarkets.has(mod.marketplace)) continue;
+    const argv = pluginCatalog.pluginCommandArgv('install', { plugin: mod.key, scope: 'user' });
+    log.info('[mods]', account.id, argv.join(' '));
+    const res = await runAccountClaude(account, argv);
+    if (res.ok) copied.push(mod.key);
+    else failed.push({ key: mod.key, error: res.error });
+  }
+  if (failed.length) log.warn('[mods] copy failed for', failed.map(f => `${f.key}: ${f.error}`).join('; '));
+  return { ok: failed.length === 0, copied, failed };
+});
+
 // --- Scheduled tasks ---
 const scheduleIpc = require('./schedule-ipc');
 
@@ -4911,6 +5014,34 @@ ipcMain.handle('session-landmarks', (_event, sessionId) => {
   } catch {
     // A session with no transcript yet is the normal case for a new one.
     return { ok: false, total: 0, marks: [] };
+  }
+});
+
+// --- IPC: session-plan ---
+// Claude's working plan, folded from every task tool call in the transcript —
+// the chat only loads the end of one. See session-plan.js.
+ipcMain.handle('session-plan', (_event, sessionId) => {
+  const folder = getCachedFolder(sessionId);
+  if (!folder) return { ok: false };
+  const jsonlPath = path.join(activeProjectsDir(), folder, sessionId + '.jsonl');
+  try {
+    return { ok: true, plan: readSessionPlan(jsonlPath) };
+  } catch {
+    // A session with no transcript yet is the normal case for a new one.
+    return { ok: false };
+  }
+});
+
+// --- IPC: session-plan-step ---
+// What Claude did during one step, read when the step is opened.
+ipcMain.handle('session-plan-step', (_event, sessionId, planId, stepKey) => {
+  const folder = getCachedFolder(sessionId);
+  if (!folder) return { ok: false };
+  const jsonlPath = path.join(activeProjectsDir(), folder, sessionId + '.jsonl');
+  try {
+    return { ok: true, ...readPlanStep(jsonlPath, planId, stepKey) };
+  } catch (err) {
+    return { ok: false, error: err.message };
   }
 });
 
@@ -5557,13 +5688,10 @@ ipcMain.handle('open-terminal', async (_event, sessionId, projectPath, isNew, se
 
 // --- IPC: terminal-input (fire-and-forget) ---
 ipcMain.on('terminal-input', (_event, sessionId, data) => {
-  // An SDK session takes whole prompts, not keystrokes: there is no terminal
-  // to echo into and no line discipline to run. The renderer's composer sends
-  // one message per submit.
-  if (sdkSession.isSdkSession(sessionId)) {
-    sdkSession.sendSdkInput(sessionId, data);
-    return;
-  }
+  // An SDK session takes whole prompts, over `sdk-send-prompt`. Anything that
+  // arrives here for one is a keystroke caught by the empty xterm behind its
+  // chat, and sending it on gave Claude one-letter messages nobody sent.
+  if (sdkSession.isSdkSession(sessionId)) return;
   const session = activeSessions.get(sessionId);
   if (session && !session.exited) {
     session.pty.write(data);
@@ -5626,8 +5754,24 @@ ipcMain.handle('api-models', () => accountApiModels());
 ipcMain.handle('unread-seen-get', () => getUnreadSeen());
 ipcMain.handle('unread-seen-set', (_event, map) => { setUnreadSeen(map); return true; });
 ipcMain.handle('sdk-set-model', (_event, sessionId, model) => sdkSession.setSdkModel(sessionId, model));
+// Remote Control: the session on claude.ai and in the Claude app — see the
+// Remote Control section of sdk-session.js.
+ipcMain.handle('sdk-remote-state', (_event, sessionId) => sdkSession.getSdkRemote(sessionId));
+ipcMain.handle('sdk-set-remote', (_event, sessionId, enabled, name) => sdkSession.setSdkRemote(sessionId, enabled, name));
 ipcMain.handle('sdk-set-effort', (_event, sessionId, effort) => sdkSession.setSdkEffort(sessionId, effort));
-ipcMain.handle('sdk-context-usage', (_event, sessionId) => sdkSession.getSdkContextUsage(sessionId));
+// A mod's pane, band or button — see the Mods section of sdk-session.js.
+ipcMain.handle('sdk-mod-request', (_event, sessionId, body) => sdkSession.sdkModRequest(sessionId, body));
+// The answer carries the window's real size, which nothing else in the app
+// can work out — see setCachedContextLimit. Recorded on the way past, so every
+// other view of this session (the sidebar's ring, the board's card) measures
+// against the same number its own footer does.
+ipcMain.handle('sdk-context-usage', async (_event, sessionId) => {
+  const res = await sdkSession.getSdkContextUsage(sessionId);
+  if (res?.ok && res.value?.maxTokens) {
+    try { setCachedContextLimit(sessionId, res.value.maxTokens); } catch {}
+  }
+  return res;
+});
 
 // --- IPC: terminal-resize (fire-and-forget) ---
 ipcMain.on('terminal-resize', (_event, sessionId, cols, rows) => {
@@ -5842,6 +5986,7 @@ app.whenReady().then(() => {
   buildMenu();
   createWindow();
   applyTraySetting();
+  buddyMcp.restore();
   startProjectsWatcher();
   startActiveProjectPolling();
   usageStats.start();
@@ -5924,6 +6069,7 @@ app.on('before-quit', () => {
   // Shut down all MCP servers
   shutdownAllMcp();
   stopHookServer();
+  buddyMcp.stop();
   sdkSession.stopAllSdkSessions();
 
   // Close filesystem watcher

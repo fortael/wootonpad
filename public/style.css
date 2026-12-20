@@ -691,8 +691,8 @@ body { display: flex; flex-direction: column; }
   flex-shrink: 0;
 }
 
-/* One per plan window — 5-hour and 7-day — each with its own ring. A flex row
-   so the ring and its number read as one thing rather than as two. */
+/* The plan's limits: one wheel for the 5-hour and 7-day windows, and their
+   numbers. A flex row so they read as one thing. */
 .account-chip {
   display: inline-flex;
   align-items: center;
@@ -706,7 +706,7 @@ body { display: flex; flex-direction: column; }
   cursor: default;
 }
 
-#account-btn svg, .account-btn-vue svg {
+#account-btn > svg, .account-btn-vue > svg {
   opacity: 0.4;
   flex-shrink: 0;
 }

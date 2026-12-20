@@ -19,6 +19,13 @@
               stroke var(--duration-base) var(--ease-standard);
 }
 
+.sbx-ring__inner {
+  stroke: var(--blue-500);
+  transition: stroke-dashoffset var(--duration-slow) var(--ease-standard);
+}
+
+.sbx-ring__inner.is-danger { stroke: var(--status-danger); }
+
 .sbx-ring--ok .sbx-ring__fill { stroke: var(--status-running); }
 .sbx-ring--warn .sbx-ring__fill { stroke: var(--status-warning); }
 .sbx-ring--danger .sbx-ring__fill { stroke: var(--status-danger); }
@@ -32,6 +39,12 @@
   display: inline-flex;
   align-items: center;
 }
+
+/* Each number in the colour of its band in the wheel. */
+.account-limit--five { color: var(--diff-added); }
+.account-limit--seven { color: var(--text-link); }
+
+.account-chip .account-limit + .account-limit { margin-left: var(--space-1); }
 
 /* In a session row's meta line, next to "3h ago · 1014 msgs". */
 .session-meta {

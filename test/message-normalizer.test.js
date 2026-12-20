@@ -158,10 +158,19 @@ test('a system subtype nobody has ever seen is surfaced, not swallowed', () => {
 // so the compiler cannot route them and they would otherwise raise an unknown
 // card per turn. Silencing them is a deliberate, documented exception.
 test('subtypes known only from observation are silent, not unknown', () => {
-  for (const subtype of ['post_turn_summary', 'task_summary']) {
+  for (const subtype of ['post_turn_summary', 'task_summary', 'bridge_state', 'permission_check_status']) {
     const items = normalize({ type: 'system', subtype, session_id: 's' });
     assert.equal(items[0].kind, 'silent', `${subtype} should not cry wolf`);
     assert.equal(items[0].reason, `undeclared:${subtype}`);
+  }
+});
+
+// Mod pushes are drawn beside the transcript — see mod-surface.js.
+test('mod pushes stay out of the transcript', () => {
+  for (const subtype of ['ui_panes', 'ui_invalidate', 'ui_status', 'ui_toast']) {
+    const items = normalize({ type: 'system', subtype, session_id: 's' });
+    assert.equal(items[0].kind, 'silent');
+    assert.equal(items[0].reason, `mod:${subtype}`);
   }
 });
 
@@ -317,4 +326,9 @@ test('cache reads are reported apart from new input', () => {
   assert.equal(usage.inputTokens, 1500);     // read for the first time
   assert.equal(usage.cachedTokens, 796000);  // re-read
   assert.equal(usage.outputTokens, 4);
+});
+
+test('the queue reports on our own prompts are silent, other new types are not', () => {
+  assert.equal(normalize({ type: 'command_lifecycle', state: 'queued', session_id: 's' })[0].kind, 'silent');
+  assert.equal(normalize({ type: 'type_from_2027', session_id: 's' })[0].kind, 'unknown');
 });

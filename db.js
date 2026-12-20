@@ -387,11 +387,16 @@ const stmts = {
       messageCount = excluded.messageCount, slug = excluded.slug,
       aiTitle = COALESCE(session_cache.aiTitle, excluded.aiTitle),
       customTitle = excluded.customTitle, accountId = excluded.accountId,
-      contextTokens = excluded.contextTokens, contextLimit = excluded.contextLimit,
+      contextTokens = excluded.contextTokens,
+      -- Zero means "the transcript did not say", which must not erase a window
+      -- the live session reported — see setCachedContextLimit.
+      contextLimit = CASE WHEN excluded.contextLimit > 0
+        THEN excluded.contextLimit ELSE session_cache.contextLimit END,
       changedFiles = excluded.changedFiles,
       linesAdded = excluded.linesAdded, linesRemoved = excluded.linesRemoved,
       assistantCount = excluded.assistantCount
   `),
+  cacheSetContextLimit: db.prepare('UPDATE session_cache SET contextLimit = ? WHERE sessionId = ?'),
   cacheGetByFolder: db.prepare('SELECT sessionId, modified, customTitle FROM session_cache WHERE folder = ? AND accountId = ?'),
   cacheGetFolder: db.prepare('SELECT folder FROM session_cache WHERE sessionId = ?'),
   cacheGetSession: db.prepare('SELECT * FROM session_cache WHERE sessionId = ?'),
@@ -502,6 +507,21 @@ function deleteSessionMeta(sessionId) {
 
 function isCachePopulated(accountId = 'default') {
   return stmts.cacheCountByAccount.get(accountId).cnt > 0;
+}
+
+/**
+ * How big this session's context window is, as the running CLI reported it.
+ *
+ * The transcript only says so indirectly — a `cost-state` record naming a
+ * model with a `[1m]` suffix — and recent CLI builds write no cost-state at
+ * all, so the sidebar's ring was measuring a 1M window against the 200k
+ * guess and reading 88% where the session's own footer said 18%. A live SDK
+ * session answers the question outright; this is where that answer is kept.
+ */
+function setCachedContextLimit(sessionId, limit) {
+  const n = Number(limit) || 0;
+  if (!sessionId || n <= 0) return;
+  stmts.cacheSetContextLimit.run(n, sessionId);
 }
 
 function getAllCached(accountId = 'default') {
@@ -914,6 +934,7 @@ module.exports = {
   getMeta, getAllMeta, setName, toggleStar, setArchived, deleteSessionMeta,
   setStartedBy, inheritStartedBy, getUnreadSeen, setUnreadSeen,
   isCachePopulated, getAllCached, getCachedByFolder, getCachedFolder, getCachedSession, upsertCachedSessions,
+  setCachedContextLimit,
   deleteCachedSession, deleteCachedFolder,
   getFolderMeta, getAllFolderMeta, setFolderMeta,
   getProjectGitCache, setProjectGitCache, getAllProjectGitCounts,

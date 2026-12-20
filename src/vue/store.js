@@ -180,6 +180,9 @@ export const store = reactive({
   // Written by whoever starts a session with a prompt already in hand (the
   // new group session dialog), consumed by SessionSdkApp on mount.
   pendingPrompts: new Map(),
+  // What a cleared chat was running as — { permissionMode, model, effort } by
+  // session id, handed to the view of the session that follows it.
+  carriedControls: new Map(),
   chatStarting: false,
   chatError: '',
 });

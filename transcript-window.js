@@ -21,6 +21,7 @@
 // purpose, not something an upward scroll does by accident.
 
 const fs = require('fs');
+const { createPlan, foldEntry, stepEntries, serializePlan } = require('./session-plan');
 
 const NEWLINE = 10;
 const BOUNDARY_NEEDLE = Buffer.from('"compact_boundary"');
@@ -375,6 +376,83 @@ function recordIndexAtTime(filePath, ms) {
   return { index: low, total };
 }
 
+const PLAN_NEEDLES = ['TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList']
+  .map(name => Buffer.from(`"name":"${name}"`));
+/** How far below a call its answer is looked for. Answers follow within a few. */
+const PLAN_RESULT_REACH = 50;
+
+/**
+ * Claude's working plan as the whole transcript leaves it — see session-plan.js.
+ *
+ * The chat loads only the end of a session, and the plan was usually made long
+ * before it. Only the records that name a plan tool are parsed, plus the answer
+ * to each, which lands a few records below its call.
+ *
+ * @returns {object} serialized — see serializePlan
+ */
+function readSessionPlan(filePath) {
+  const index = loadIndex(filePath);
+  if (index.plan) return index.plan;
+
+  const wanted = new Set();
+  for (const needle of PLAN_NEEDLES) {
+    for (const at of recordsMatching(index, needle)) wanted.add(at);
+  }
+  const uses = [...wanted].sort((a, b) => a - b);
+  const records = [];
+  for (const at of uses) {
+    const record = parseRecord(index, at);
+    if (!record) continue;
+    records.push([at, record]);
+    const blocks = record.message?.content;
+    if (!Array.isArray(blocks)) continue;
+    for (const block of blocks) {
+      if (block?.type !== 'tool_use' || !block.id) continue;
+      const needle = Buffer.from(`"tool_use_id":"${block.id}"`);
+      const last = Math.min(index.starts.length, at + 1 + PLAN_RESULT_REACH);
+      for (let i = at + 1; i < last; i++) {
+        if (wanted.has(i)) continue;
+        if (index.buf.subarray(index.starts[i], index.ends[i]).indexOf(needle) === -1) continue;
+        const answer = parseRecord(index, i);
+        if (answer) records.push([i, answer]);
+        wanted.add(i);
+        break;
+      }
+    }
+  }
+  records.sort((a, b) => a[0] - b[0]);
+  const plan = createPlan();
+  for (const [at, record] of records) foldEntry(plan, record, at);
+  index.plan = serializePlan(plan);
+  return index.plan;
+}
+
+/** The most records one step's work is read from; the rest is in the chat. */
+const MAX_STEP_RECORDS = 400;
+
+/**
+ * What Claude did during one step of a plan: the records between the step being
+ * marked in progress and being done, ready to render.
+ *
+ * @returns {{ entries: object[], truncated: boolean }}
+ */
+function readPlanStep(filePath, planId, stepKey) {
+  const { finished, ...current } = readSessionPlan(filePath);
+  const step = [...finished, current].find(p => p.id === planId)?.steps.find(s => s.key === stepKey);
+  const index = loadIndex(filePath);
+  const records = [];
+  let truncated = false;
+  for (const [from, to] of step?.spans || []) {
+    const last = to ?? index.starts.length - 1;
+    for (let at = from; at <= last; at++) {
+      if (records.length >= MAX_STEP_RECORDS) { truncated = true; break; }
+      const record = parseRecord(index, at);
+      if (record) records.push(record);
+    }
+  }
+  return { entries: stepEntries(records), truncated };
+}
+
 /** Drop a file's cached index — used when a session is deleted or re-keyed. */
 function forgetTranscript(filePath) {
   indexCache.delete(filePath);
@@ -383,6 +461,8 @@ function forgetTranscript(filePath) {
 module.exports = {
   readTranscriptWindow,
   readSessionLandmarks,
+  readSessionPlan,
+  readPlanStep,
   recordIndexAtTime,
   forgetTranscript,
 };

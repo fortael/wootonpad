@@ -337,6 +337,8 @@
    transcript and by the composer under it so they cannot drift apart. */
 .sbx-sdk {
   --sbx-chat-max: 1200px;
+  /* Measured by SessionSdkApp; this is the bare composer, for the first frame. */
+  --sbx-composer-h: 110px;
 }
 
 .sbx-sdk__body {
@@ -349,7 +351,7 @@
      right of it, a tool group still fills it. On a wide monitor a line of
      prose was running the whole width of the screen, which is a paragraph
      nobody can track back to the start of. */
-  padding: var(--space-8, 40px) max(var(--space-5), calc((100% - var(--sbx-chat-max)) / 2)) 150px;
+  padding: var(--space-8, 40px) max(var(--space-5), calc((100% - var(--sbx-chat-max)) / 2)) calc(var(--sbx-composer-h) + 40px);
   /* A streaming answer repaints this on a cadence. Containment keeps that
      inside the transcript instead of invalidating the layout of the sidebar,
      the board and everything else in the document. */
@@ -661,9 +663,30 @@
   border-radius: 0;
 }
 
-/* Hairlines between the rows, not around them: the frame is already the box. */
-.sbx-sdk__body .jsonl-toolgroup > .jsonl-tool-block + .jsonl-tool-block {
+/* Hairlines between the rows, not around them: the frame is already the box.
+   Reasoning rows sit in the run too, so any row after another gets one. */
+.sbx-sdk__body .jsonl-toolgroup > * + * {
   border-top: 1px solid var(--border-subtle);
+}
+
+/* Reasoning between calls, as a row of the run rather than a box of its own. */
+.sbx-sdk__body .jsonl-toolgroup > .jsonl-thinking {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+}
+
+.sbx-sdk__body .jsonl-toolgroup > * + .jsonl-thinking {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.sbx-sdk__body .jsonl-toolgroup > .jsonl-thinking > .jsonl-toggle {
+  padding: var(--space-1) var(--space-2);
+  background: transparent;
+}
+
+.sbx-sdk__body .jsonl-toolgroup > .jsonl-thinking > .jsonl-toggle:hover {
+  background: var(--surface-card-hover);
 }
 
 .sbx-sdk__body .jsonl-toolgroup > .jsonl-tool-block > .jsonl-tool-header {
@@ -1072,7 +1095,7 @@
   position: absolute;
   left: 6px;
   top: var(--space-8, 40px);
-  bottom: 150px;                 /* the band the composer occupies */
+  bottom: calc(var(--sbx-composer-h) + 40px);   /* the band the composer occupies */
   width: 8px;
   z-index: 2;
   pointer-events: none;
@@ -2177,6 +2200,35 @@
 
 /* What this session is, for when the answer matters: version, how many tools
    and skills it has, which MCP servers are attached. */
+.sbx-remote {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+  padding: 2px var(--space-1);
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: inherit;
+  font-size: var(--text-2xs);
+  cursor: pointer;
+}
+
+.sbx-remote:hover { background: var(--surface-card-hover); color: var(--text-primary); }
+/* Open to the outside is worth noticing for as long as it is true. */
+.sbx-remote.is-on { color: var(--text-link); }
+.sbx-remote.is-reconnecting { color: var(--status-warning); }
+.sbx-remote.is-failed { color: var(--status-danger); }
+
+.sbx-remote__text {
+  margin: 0;
+  padding: var(--space-3) var(--space-3) var(--space-1);
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-normal);
+}
+
 .sbx-sdk__about {
   flex-shrink: 0;
   font-family: var(--font-mono);

@@ -101,7 +101,7 @@ import SbIcon from './SbIcon.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import UsageRing from './UsageRing.vue';
 import SessionMenu from './SessionMenu.vue';
-import { contextPercent, formatContextLabel } from '../context-window.js';
+import { contextPercent, formatContextLabel, contextTokensFor } from '../context-window.js';
 import { sessionChurn } from '../session-churn.js';
 import { tick, fastTick } from '../time-tick.js';
 import {
@@ -126,8 +126,11 @@ defineEmits(['open']);
 // Kept in the store by App.vue's poller — see store.subagentCounts.
 const runningAgents = computed(() => store.subagentCounts.get(props.session.sessionId) || 0);
 
-const contextPct = computed(() => contextPercent(props.session.contextTokens, props.session));
-const contextLabel = computed(() => formatContextLabel(props.session.contextTokens, props.session));
+// Through contextTokensFor, so an open session's ring and its own footer
+// cannot disagree — see context-window.js.
+const contextTokens = computed(() => contextTokensFor(props.session));
+const contextPct = computed(() => contextPercent(contextTokens.value, props.session));
+const contextLabel = computed(() => formatContextLabel(contextTokens.value, props.session));
 
 // The model's title leads and the first prompt goes under it — see
 // session-title.js for why round that way.

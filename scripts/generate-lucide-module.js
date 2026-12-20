@@ -30,6 +30,8 @@ const ICONS = [
   'play',
   // SDK chat composer — attachments
   'paperclip', 'file',
+  // SDK chat — Remote Control
+  'smartphone',
   // Board — the summarizer's focus flag
   'flag',
   // Chat tab and group sessions

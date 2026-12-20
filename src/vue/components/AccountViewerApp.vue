@@ -381,6 +381,22 @@
             </p>
           </div>
 
+          <!-- Mods are per account. The default account is where they are
+               usually written, so the others can take its set in one go —
+               see account-mods.js. -->
+          <div v-if="modsToCopy.length" class="acct-mods">
+            <SbIcon name="sparkles" :size="13" tone="muted" />
+            <span class="acct-mods__text">
+              {{ modsToCopy.length === 1 ? '1 mod' : `${modsToCopy.length} mods` }} from
+              <strong>{{ modPlan.source?.name }}</strong> not in this account:
+              {{ modsToCopy.map(m => m.name).join(', ') }}
+            </span>
+            <span class="acct-viewer__spacer"></span>
+            <button class="acct-btn" :disabled="!!busy" @click="copyMods">
+              {{ busy === 'mods' ? 'Copying…' : `Copy mods from ${modPlan.source?.name}` }}
+            </button>
+          </div>
+
           <div v-if="pluginResult" class="acct-mcp__status" :class="'acct-mcp__status--' + (pluginResult.ok ? 'ok' : 'bad')">
             {{ pluginResult.message }}
           </div>
@@ -905,7 +921,46 @@ async function addMarketplace() {
   if (res?.ok) marketplaceSource.value = '';
 }
 
+// ── Mods from the default account ─────────────────────────────────
+const modPlan = ref(null);
+const modsToCopy = computed(() => (modPlan.value?.mods || []).filter(m => !m.installed));
+
+async function loadModPlan(id) {
+  try {
+    const res = await window.api.accountModsPlan(id);
+    if (accountId.value === id) modPlan.value = res?.ok ? res : null;
+  } catch {
+    if (accountId.value === id) modPlan.value = null;
+  }
+}
+
+// Each mod comes from a marketplace this account may not know yet; the CLI
+// adds it and installs the mod, as this account. The sources are named first:
+// a marketplace can declare a command, and adding it fetches code.
+async function copyMods() {
+  const plan = modPlan.value;
+  if (!plan || busy.value) return;
+  const list = modsToCopy.value.map(m => `• ${m.name} (${m.marketplace})`).join('\n');
+  const markets = plan.marketplaces.map(m => `• ${m.name}: ${m.source}`).join('\n');
+  const text = `Copy these mods from ${plan.source?.name} into this account?\n\n${list}`
+    + (markets ? `\n\nMarketplaces to add:\n${markets}` : '');
+  if (!confirm(text)) return;
+  busy.value = 'mods';
+  pluginResult.value = null;
+  try {
+    const res = await window.api.accountCopyMods(accountId.value);
+    const copiedN = res?.copied?.length || 0;
+    pluginResult.value = res?.ok
+      ? { ok: true, message: `Copied ${copiedN} mod${copiedN === 1 ? '' : 's'} — restart Claude sessions to pick them up.` }
+      : { ok: false, message: (res?.failed || []).map(f => `${f.key}: ${f.error}`).join('; ') || res?.error || 'Copying mods failed.' };
+    await loadMcp(accountId.value);
+  } finally {
+    busy.value = null;
+  }
+}
+
 async function loadMcp(id) {
+  loadModPlan(id);
   try {
     const res = await window.api.getAccountMcp(id);
     if (accountId.value !== id) return;

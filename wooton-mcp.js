@@ -970,9 +970,52 @@ async function wootonMcpServer() {
   return server;
 }
 
+const EXTERNAL_INSTRUCTIONS = `WootonPad is a desktop app on the user's machine that runs and organises Claude
+Code sessions across their projects. These tools reach into it: find and read
+past sessions, see what is running, start, steer and stop sessions, start group
+sessions over several projects, read git state, TODO notes and account limits.
+
+Sessions are written @session:<uuid> and projects @project:<absolute path>;
+pass the bare uuid or path to a tool. A session you start works on its own in
+the app — check on it with read_session rather than waiting. Archived sessions
+are finished work, not deleted. Some tools put a question to the user inside
+WootonPad first; a refusal there is the user's answer, so do not retry it.`;
+
+/**
+ * The same tools for an agent outside the app — see buddy-mcp.js.
+ *
+ * Buddy's own rules hold here as well. One that is off is not offered; one
+ * that asks puts its question up in the app, because whoever is calling may
+ * have been told by its own user to approve everything.
+ *
+ * @param {Record<string, 'auto'|'ask'|'off'>} policy
+ * @param {(name: string, args: object) => Promise<boolean>} confirm
+ */
+function externalMcpServer(policy, confirm) {
+  const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
+  const server = new McpServer({ name: 'wooton', version: '1.0.0' }, { instructions: EXTERNAL_INSTRUCTIONS });
+  for (const spec of SPECS) {
+    if (policy[spec.name] === 'off') continue;
+    const asks = policy[spec.name] === 'ask';
+    const handler = asks
+      ? async (args) => {
+        if (!await confirm(spec.name, args)) throw new Error('The user declined this in WootonPad.');
+        return spec.handler(args);
+      }
+      : spec.handler;
+    server.registerTool(spec.name, {
+      description: spec.description,
+      inputSchema: spec.schema,
+      annotations: { readOnlyHint: READ_ONLY_TOOLS.has(spec.name), destructiveHint: asks },
+    }, guarded(spec.name, handler));
+  }
+  return server;
+}
+
 module.exports = {
   configure,
   wootonMcpServer,
+  externalMcpServer,
   describeTools,
   runTool,
   TOOL_NAMES,

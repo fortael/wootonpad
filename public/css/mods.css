@@ -1,0 +1,147 @@
+/* Claude Code mods drawn for SDK sessions — see src/vue/mod-surface.js.
+   A mod lays out in character cells; ModNode.vue turns a column into a `ch`
+   and a row into `--mod-row`. Everything here is the frame around that. */
+
+.mod-site {
+  --mod-row: 1.45em;
+  position: relative;
+  min-width: 0;
+  font-size: var(--text-sm, 12.5px);
+  line-height: var(--mod-row);
+  color: var(--text-primary);
+}
+
+.mod-box { min-width: 0; }
+.mod-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.mod-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  min-height: var(--hit-xs, 22px);
+  padding: 0 8px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.mod-btn:hover { background: var(--surface-card-hover); }
+.mod-btn--primary {
+  border-color: var(--border-focus);
+  background: var(--border-focus);
+  color: var(--text-on-accent, #fff);
+}
+.mod-btn--primary:hover { filter: brightness(1.08); background: var(--border-focus); }
+.mod-btn--plain {
+  border-color: transparent;
+  background: transparent;
+  padding: 0 2px;
+  text-align: left;
+}
+.mod-btn--plain:hover { background: var(--surface-card-hover); }
+.mod-btn.is-dim { opacity: 0.6; }
+
+.mod-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mod-input__label { color: var(--text-secondary); flex-shrink: 0; }
+.mod-input__field {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--surface-input);
+  color: var(--text-primary);
+  font: inherit;
+}
+.mod-input__field:focus { outline: none; border-color: var(--border-focus); }
+textarea.mod-input__field { resize: vertical; }
+
+.mod-link { color: var(--text-link); text-decoration: underline; cursor: pointer; }
+
+.mod-code {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm, 4px);
+  background: var(--surface-card);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mod-code.is-truncated { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+
+.mod-md.is-dim { opacity: 0.6; }
+.mod-md > :first-child { margin-top: 0; }
+.mod-md > :last-child { margin-bottom: 0; }
+
+.mod-svg { display: block; align-self: flex-start; }
+
+.mod-note { color: var(--text-tertiary); font-size: 11.5px; }
+
+/* ── Side panel: the Mods pane ───────────────────────────────────── */
+
+.sbx-modpane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.sbx-modpane__tabs { padding: 0; flex-wrap: wrap; }
+.sbx-modpane__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--hit-xs, 22px);
+}
+.sbx-modpane__title { font-weight: 600; color: var(--text-primary); }
+.sbx-modpane__plugin { color: var(--text-tertiary); font-size: 11px; }
+
+/* ── SDK view: band, toasts, status lines ────────────────────────── */
+
+.sbx-modband {
+  max-height: 40vh;
+  overflow-y: auto;
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md, 6px);
+  background: var(--surface-panel-raised);
+}
+
+.sbx-modtoasts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 var(--space-2);
+}
+.sbx-modtoast {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: var(--radius-md, 6px);
+  background: var(--surface-panel-raised);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sbx-modtoast__plugin { color: var(--text-tertiary); margin-right: 6px; }
+
+.sbx-modstatus {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  padding: 2px 2px 0;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+}
+.sbx-modstatus__line { white-space: pre-wrap; overflow-wrap: anywhere; }

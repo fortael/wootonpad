@@ -1,0 +1,92 @@
+/* Claude's working plan: a card in the transcript under the latest message —
+   see session-plan.js and PlanCard.vue. One line per step: a spinner on the step
+   in progress, a dashed ring on what is still to come, a filled tick on what is
+   done. A step that was worked on opens to that work. */
+
+.sbx-plan {
+  list-style: none;
+  margin: var(--space-4) 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.sbx-plan__step { color: var(--text-tertiary); }
+
+.sbx-plan__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  text-align: left;
+}
+
+button.sbx-plan__row { cursor: pointer; }
+button.sbx-plan__row:hover { color: var(--text-primary); }
+
+.sbx-plan__chevron {
+  flex-shrink: 0;
+  align-self: center;
+  opacity: 0.6;
+  transform: rotate(-90deg);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.sbx-plan__row[aria-expanded="true"] .sbx-plan__chevron { transform: none; }
+
+/* Under the step's text, past its mark. Capped: a step can be an hour of work. */
+.sbx-plan__work {
+  max-height: 420px;
+  margin: 2px 0 var(--space-2) 7px;
+  padding: 2px 0 2px 18px;
+  border-left: 1px solid var(--border-subtle);
+  overflow-y: auto;
+  color: var(--text-primary);
+}
+
+.sbx-plan__note {
+  padding: 2px 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.sbx-plan__mark {
+  flex-shrink: 0;
+  display: inline-flex;
+  /* Centred on the first line of text, whatever the step wraps to. */
+  height: 1.5em;
+  align-items: center;
+}
+
+.sbx-plan__mark svg {
+  width: 16px;
+  height: 16px;
+}
+
+.sbx-plan__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The one bright line is the one being worked on. */
+.sbx-plan__step.is-in_progress { color: var(--text-primary); }
+.sbx-plan__step.is-completed .sbx-plan__mark { color: var(--green-500); }
+
+.sbx-plan__spin {
+  animation: sbx-plan-spin 0.9s linear infinite;
+}
+
+@keyframes sbx-plan-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sbx-plan__spin { animation-duration: 2.4s; }
+}

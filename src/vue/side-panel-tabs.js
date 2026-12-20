@@ -7,6 +7,7 @@
 // open must not open one over the next session you look at.
 import { store } from './store.js';
 import { isPlainTerminal } from './session-filter.js';
+import { hasModPanes } from './mod-surface.js';
 
 const TAB_KEYS = { session: 'sessionSidePanelTab', chat: 'chatSidePanelTab' };
 
@@ -24,6 +25,9 @@ export const TABS = [
   { id: 'tasks', label: 'Background tasks', icon: 'bot' },
   { id: 'containers', label: 'Containers', icon: 'container' },
   { id: 'shell', label: 'Shell', icon: 'terminal' },
+  // Panes Claude Code mods opened in an SDK session — see mod-surface.js. Only
+  // offered while one is open: a mod decides when it has something to show.
+  { id: 'mods', label: 'Mods', icon: 'puzzle' },
 ];
 
 const IDS = new Set(TABS.map(t => t.id));
@@ -31,7 +35,7 @@ const IDS = new Set(TABS.map(t => t.id));
 // The assistant manages the workspace and works in no repository, so there is
 // no working tree, no compose file and nowhere a shell would be useful. What it
 // does have is a memory of its own.
-const CHAT_TABS = new Set(['memory', 'todos', 'tasks']);
+const CHAT_TABS = new Set(['memory', 'todos', 'tasks', 'mods']);
 
 /**
  * The panes that make sense beside this subject, in rail order.
@@ -40,9 +44,10 @@ const CHAT_TABS = new Set(['memory', 'todos', 'tasks']);
  * session gets the group pane first; everywhere else it is not offered.
  */
 export function tabsFor(session, scope = 'session') {
-  if (scope === 'chat') return TABS.filter(t => CHAT_TABS.has(t.id));
+  const withMods = hasModPanes(session?.sessionId);
+  if (scope === 'chat') return TABS.filter(t => CHAT_TABS.has(t.id) && (t.id !== 'mods' || withMods));
   if (!session || isPlainTerminal(session)) return [];
-  const sessionTabs = TABS.filter(t => t.id !== 'memory');
+  const sessionTabs = TABS.filter(t => t.id !== 'memory' && (t.id !== 'mods' || withMods));
   if (session.groupProjects?.length) return sessionTabs;
   return sessionTabs.filter(t => t.id !== 'group');
 }

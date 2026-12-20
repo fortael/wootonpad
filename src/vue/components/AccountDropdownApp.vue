@@ -6,9 +6,10 @@
   <button class="account-btn-vue" data-tooltip="Switch account" @click.stop="toggle">
     <span class="account-btn-name">{{ activeName }}</span>
     <span class="account-btn-chips">
-      <span v-for="chip in activeChips" :key="chip.key" class="account-chip">
-        <UsageRing v-if="chip.pct != null" :value="chip.pct" :size="12" :label="chip.title" />
-        {{ chip.text }}
+      <!-- One number here, the 5-hour one; both are spelled out in the list. -->
+      <span v-if="active.length" class="account-chip">
+        <UsageRing v-bind="wheel(active)" />
+        <span class="account-limit" :class="`account-limit--${active[0].key}`">{{ active[0].pct }}%</span>
       </span>
     </span>
     <svg width="10" height="6" viewBox="0 0 10 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -27,9 +28,14 @@
       <span class="acct-dd-dot"></span>
       <span class="acct-dd-name">{{ acc.name }}</span>
       <span class="acct-dd-chips">
-        <span v-for="chip in chips(acc.id)" :key="chip.key" class="account-chip">
-          <UsageRing v-if="chip.pct != null" :value="chip.pct" :size="12" :label="chip.title" />
-          {{ chip.text }}
+        <span v-if="limits(acc.id).length" class="account-chip">
+          <UsageRing v-bind="wheel(limits(acc.id))" />
+          <span
+            v-for="limit in limits(acc.id)"
+            :key="limit.key"
+            class="account-limit"
+            :class="`account-limit--${limit.key}`"
+          >{{ limit.pct }}% {{ limit.label }}</span>
         </span>
       </span>
     </div>
@@ -56,60 +62,63 @@ const activeName = computed(() => {
   return acc?.name ?? 'Default';
 });
 
-const activeChips = computed(() => chips(activeAccountId.value));
+const active = computed(() => limits(activeAccountId.value));
 
-// [{ key, text, pct, title }] — pct drives the ring, text stays so the exact
-// number is readable without hovering.
+const FULL_NAME = { five: '5-hour', seven: '7-day' };
+
+function limit(key, label, pct, note = '') {
+  return { key, label, pct, title: `${pct}% of the ${FULL_NAME[key]} limit used${note}` };
+}
+
+// [{ key: 'five' | 'seven', label, pct, title }], the 5-hour window first —
+// whichever of the two is known.
 //
 // The plan's own windows come first when they are known: they are what the CLI
-// itself reports (see rate-limits.js) and they cover both the 5-hour and the
-// 7-day limit, where the cached `usage` only ever knew the 5-hour one and only
-// as of the last time `claude /stats` was run.
+// itself reports (see rate-limits.js), where the cached `usage` is only as of
+// the last time the account's usage was read.
 //
 // Only for the active account — a limit is reported by a session, and only the
 // active account has any.
-function chips(id) {
-  if (id === activeAccountId.value) {
-    const live = planChips.value;
-    if (live.length) return live;
-  }
+function limits(id) {
+  if (id === activeAccountId.value && planLimits.value.length) return planLimits.value;
   const u = usage.value[id];
   if (!u || u._error || u._rateLimited) return [];
   const out = [];
-  if (u.session != null) {
-    out.push({
-      key: 'session',
-      text: `${u.session}% 5h`,
-      pct: u.session,
-      title: `${u.session}% of the 5-hour limit used`,
-    });
-  }
+  if (u.session != null) out.push(limit('five', '5h', u.session));
+  if (u.weekAll != null) out.push(limit('seven', '7d', u.weekAll));
   return out;
 }
 
-/** One chip per window, tightest first — the one you will hit is the one to read. */
-const planChips = computed(() => {
-  const limits = store.rateLimits;
-  const windows = limits?.windows;
-  if (!windows) return [];
-  const taken = new Date(limits.updatedAt).toLocaleTimeString();
+const planLimits = computed(() => {
+  const plan = store.rateLimits;
+  if (!plan?.windows) return [];
+  const taken = new Date(plan.updatedAt).toLocaleTimeString();
   return WINDOWS
-    .filter(name => windows[name])
+    .filter(name => plan.windows[name])
     .map((name) => {
-      const w = windows[name];
+      const w = plan.windows[name];
       const left = resetsIn(w.resetsAt);
-      const full = name === 'five_hour' ? '5-hour' : '7-day';
-      return {
-        key: name,
-        text: `${w.utilization}% ${WINDOW_LABEL[name]}`,
-        pct: w.utilization,
-        title: `${w.utilization}% of the ${full} limit used`
-          + (left ? `, resets in ${left}` : '')
-          + `\nAs of ${taken}`,
-      };
+      return limit(
+        name === 'five_hour' ? 'five' : 'seven',
+        WINDOW_LABEL[name],
+        w.utilization,
+        (left ? `, resets in ${left}` : '') + `\nAs of ${taken}`,
+      );
     })
-    .sort((a, b) => b.pct - a.pct);
+    .sort((a, b) => (a.key === 'five' ? 0 : 1) - (b.key === 'five' ? 0 : 1));
 });
+
+/** Both limits in one wheel: 5 hours outside, 7 days inside. */
+function wheel(list) {
+  const of = key => list.find(l => l.key === key)?.pct;
+  return {
+    value: of('five') ?? 0,
+    inner: of('seven') ?? null,
+    size: 18,
+    thickness: 3.5,
+    label: list.map(l => l.title).join('\n'),
+  };
+}
 
 function toggle() {
   open.value = !open.value;

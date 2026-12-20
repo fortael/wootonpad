@@ -105,8 +105,12 @@ import SessionPanelRail from './SessionPanelRail.vue';
 import SessionSidePanelApp from './SessionSidePanelApp.vue';
 import { SUGGESTION_GROUPS, insertIntoBuddyComposer } from '../buddy-suggestions.js';
 import { contextGauge, CONTEXT_CAP } from '../buddy-scene.js';
+import { tabsFor } from '../side-panel-tabs.js';
 
-const panelOpen = computed(() => !!store.chatSidePanelTab && !!store.chatSession);
+// Only a pane the assistant is offered: the Mods pane comes and goes with the
+// panes its mods have open, and a remembered one with none open is no pane.
+const panelOpen = computed(() => !!store.chatSidePanelTab && !!store.chatSession
+  && tabsFor(store.chatSession, 'chat').some(t => t.id === store.chatSidePanelTab));
 
 const chatId = computed(() => store.chatSession?.sessionId || '');
 

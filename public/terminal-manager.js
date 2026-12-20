@@ -387,7 +387,10 @@ function showSession(sessionId) {
     if (session) showTerminalHeader(session);
     if (entry) {
       entry.element.classList.add('visible');
-      entry.terminal.focus();
+      // A chat covers its terminal: with the focus in there, what you type
+      // goes nowhere you can see.
+      if (window.vueStore?.sdkSessionIds?.has(sessionId)) entry.terminal.blur();
+      else entry.terminal.focus();
       fitAndScroll(entry);
     }
   }

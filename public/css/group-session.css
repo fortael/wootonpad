@@ -1263,3 +1263,64 @@
   width: 200px;
   text-align: center;
 }
+
+/* ─── Buddy MCP ─────────────────────────────────────────────────── */
+
+/* One line under Buddy's quick questions: the switch, whether it is really
+   running, where, and the connection to paste elsewhere. */
+.sbx-buddymcp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin-top: var(--space-2);
+  padding: 0 var(--space-1);
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+}
+
+.sbx-buddymcp__switch,
+.sbx-buddymcp__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sbx-buddymcp__switch { gap: var(--space-2); color: var(--text-secondary); }
+.sbx-buddymcp__btn:hover { color: var(--text-primary); }
+
+.sbx-buddymcp__track {
+  width: 24px;
+  height: 14px;
+  padding: 2px;
+  border-radius: var(--radius-full);
+  background: var(--border-default);
+  transition: background var(--duration-fast) var(--ease-standard);
+}
+
+.sbx-buddymcp__knob {
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.sbx-buddymcp__switch[aria-checked="true"] .sbx-buddymcp__track { background: var(--status-running); }
+.sbx-buddymcp__switch[aria-checked="true"] .sbx-buddymcp__knob { transform: translateX(10px); }
+
+.sbx-buddymcp__state { display: inline-flex; align-items: center; gap: var(--space-1); }
+.sbx-buddymcp__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--status-idle); }
+.sbx-buddymcp__state.is-on .sbx-buddymcp__dot { background: var(--status-running); }
+.sbx-buddymcp__state.is-starting .sbx-buddymcp__dot { background: var(--status-warning); }
+.sbx-buddymcp__state.is-error { color: var(--status-danger); }
+.sbx-buddymcp__state.is-error .sbx-buddymcp__dot { background: var(--status-danger); }
+
+.sbx-buddymcp__address { font-family: var(--font-mono); color: var(--text-secondary); user-select: text; }

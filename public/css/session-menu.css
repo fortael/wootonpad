@@ -251,6 +251,30 @@
 }
 
 /* ── Facts ───────────────────────────────────────────────────────────── */
+.sbx-smenu__fold {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+}
+
+.sbx-smenu__fold .sb-icon {
+  flex: none;
+  transform: rotate(-90deg);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.sbx-smenu__fold[aria-expanded="true"] .sb-icon { transform: none; }
+
+@media (hover: hover) {
+  .sbx-smenu__fold:hover .sbx-smenu__sectiontitle { color: var(--text-secondary); }
+}
+
 .sbx-smenu__rows {
   display: flex;
   flex-direction: column;

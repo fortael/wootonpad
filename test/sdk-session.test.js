@@ -190,3 +190,94 @@ test('a PreToolUse verdict reaches the CLI as a permission decision', async () =
   release();
   sdkSession.configure({ loadSdk: null });
 });
+
+// ── Remote Control ────────────────────────────────────────────────
+
+/** A session on a fake CLI whose stream the test writes. */
+async function fakeSession(id, query = {}) {
+  const sdkSession = require('../sdk-session');
+  const stream = createInputQueue();
+  let prompts;
+  sdkSession.configure({
+    loadSdk: async () => ({
+      query: ({ prompt }) => { prompts = prompt[Symbol.asyncIterator](); return Object.assign(stream, query); },
+    }),
+  });
+  const seen = [];
+  await sdkSession.startSdkSession(id, { projectPath: '/tmp', isNew: true, onMessage: (_, m) => seen.push(m) });
+  return {
+    sdkSession,
+    seen,
+    nextPrompt: async () => (await prompts.next()).value,
+    emit: async (m) => { stream.push(m); await new Promise(r => setImmediate(r)); },
+    end: () => { sdkSession.stopSdkSession(id); stream.close(); sdkSession.configure({ loadSdk: null }); },
+  };
+}
+
+test('remote control reports its link, its drops and its end', async () => {
+  const calls = [];
+  const s = await fakeSession('remote-1', {
+    enableRemoteControl: async (on, name) => { calls.push([on, name]); return { session_url: 'https://claude.ai/code/session_x' }; },
+  });
+  const bridge = (state, detail) => s.emit({ type: 'system', subtype: 'bridge_state', state, detail });
+  const state = () => s.sdkSession.getSdkRemote('remote-1').state;
+  assert.equal(state(), 'off');
+  const on = await s.sdkSession.setSdkRemote('remote-1', true, 'My session');
+  assert.deepEqual([on.state, on.url], ['on', 'https://claude.ai/code/session_x']);
+  await bridge('reconnecting'); assert.equal(state(), 'reconnecting');
+  await bridge('connected'); assert.equal(state(), 'on');
+  await bridge('failed', 'signed out');
+  assert.deepEqual(s.sdkSession.getSdkRemote('remote-1'), { state: 'failed', url: '', error: 'signed out' });
+  await s.sdkSession.setSdkRemote('remote-1', false);
+  await bridge('connected'); assert.equal(state(), 'off', 'a straggler does not turn it back on');
+  assert.deepEqual(calls, [[true, 'My session'], [false, undefined]]);
+  s.end();
+});
+
+test('a refused remote control says why, and an SDK without it is not called', async () => {
+  const s = await fakeSession('remote-2', { enableRemoteControl: async () => { throw new Error('needs a claude.ai login'); } });
+  assert.deepEqual(await s.sdkSession.setSdkRemote('remote-2', true), { state: 'failed', url: '', error: 'needs a claude.ai login' });
+  s.end();
+  const old = await fakeSession('remote-3');
+  assert.equal((await old.sdkSession.setSdkRemote('remote-3', true)).state, 'failed');
+  old.end();
+});
+
+test('a prompt from the phone is shown; echoes of our own and of nobody are not', async () => {
+  const s = await fakeSession('remote-4');
+  s.sdkSession.sendSdkInput('remote-4', 'from here');
+  const own = await s.nextPrompt();
+  const echo = (extra) => ({ type: 'user', isReplay: true, message: { role: 'user', content: 'x' }, ...extra });
+  await s.emit(echo({ uuid: own.uuid }));
+  await s.emit(echo({ uuid: 'a', isSynthetic: true }));
+  await s.emit(echo({ uuid: 'b', origin: { kind: 'task-notification' } }));
+  await s.emit(echo({ uuid: 'phone', origin: { kind: 'human' } }));
+  assert.deepEqual(s.seen.map(m => m.uuid), ['phone']);
+  s.end();
+});
+
+// ── /clear ────────────────────────────────────────────────────────
+
+test('/clear moves the process to the new id and lets go of the old one', async () => {
+  const sdkSession = require('../sdk-session');
+  const stream = createInputQueue();
+  sdkSession.configure({ loadSdk: async () => ({ query: () => stream }) });
+  const moves = [];
+  await sdkSession.startSdkSession('before', {
+    projectPath: '/tmp', isNew: true, onMessage: () => {},
+    onSessionId: (from, to, info) => moves.push([from, to, info.cleared]),
+  });
+  const emit = async (m) => { stream.push(m); await new Promise(r => setImmediate(r)); };
+  await emit({ type: 'system', subtype: 'init', session_id: 'before' });
+  await emit({ type: 'conversation_reset', trigger: 'clear', new_conversation_id: 'decoy', session_id: 'before' });
+  await emit({ type: 'system', subtype: 'init', session_id: 'after' });
+
+  assert.deepEqual(moves, [['before', 'after', true]]);
+  assert.equal(sdkSession.sendSdkInput('after', 'hi').ok, true);
+  assert.equal(sdkSession.isSdkSession('before'), false, 'the archived one can be resumed on its own');
+  assert.deepEqual(sdkSession.activeSdkSessions(), ['after']);
+
+  sdkSession.stopSdkSession('after');
+  stream.close();
+  sdkSession.configure({ loadSdk: null });
+});

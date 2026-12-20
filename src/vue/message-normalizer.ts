@@ -154,13 +154,27 @@ function normalizeBlocks(content: unknown, role: 'assistant' | 'user'): ViewItem
  * entry and let the switch above handle it — `npm run typecheck` will insist.
  */
 const UNDECLARED_SILENT = new Set([
+  // Remote Control connecting and dropping — drawn by RemoteControl.vue.
+  'bridge_state',
+  // A permission check taking its time; the working row says so instead.
+  'permission_check_status',
   'post_turn_summary',
   'task_summary',
 ]);
 
+/**
+ * The same for whole message types. `command_lifecycle` follows a prompt sent
+ * with an id — every one sent from here — through queued, started, completed.
+ */
+const UNDECLARED_SILENT_TYPES = new Set(['command_lifecycle']);
+
 function normalizeUndeclared(message: { subtype?: unknown; error?: unknown }): ViewItem[] {
   if (typeof message.subtype !== 'string') return unknown(message);
   if (UNDECLARED_SILENT.has(message.subtype)) return silent(`undeclared:${message.subtype}`);
+  // Mod pushes (`ui_panes`, `ui_invalidate`, `ui_status`, …): drawn beside the
+  // transcript by mod-surface.js, never in it. The protocol is internal to the
+  // CLI, so no release will declare them.
+  if (message.subtype.startsWith('ui_')) return silent(`mod:${message.subtype}`);
 
   // `system:error` is how the session says it could not start or could not go
   // on — a CLI binary that will not launch, a worker that died. It is not in
@@ -393,6 +407,8 @@ export function normalize(message: SDKMessage): ViewItem[] {
     default: {
       const _exhaustive: never = message;
       void _exhaustive;
+      const { type } = message as { type?: unknown };
+      if (typeof type === 'string' && UNDECLARED_SILENT_TYPES.has(type)) return silent(`undeclared:${type}`);
       return unknown(message);
     }
   }

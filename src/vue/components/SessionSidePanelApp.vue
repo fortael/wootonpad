@@ -126,13 +126,13 @@
         <span class="sbx-sidepanel__spacer"></span>
         <!-- Branch and folder of whichever project the pane is looking at: a
              group session's is the one picked below, not the group's folder. -->
-        <template v-if="scope !== 'chat' && tab !== 'group'">
+        <template v-if="scope !== 'chat' && tab !== 'group' && tab !== 'mods'">
           <SbIcon name="git-branch" :size="12" tone="muted" />
           <span class="sbx-sidepanel__branch" :title="detail?.branch || ''">{{ detail?.branch || '—' }}</span>
           <span class="sbx-sidepanel__path" :title="projectPath">{{ shortPath }}</span>
         </template>
         <button
-          v-if="tab !== 'shell'"
+          v-if="tab !== 'shell' && tab !== 'mods'"
           type="button"
           class="sbx-sidepanel__iconbtn"
           :class="{ 'is-busy': loading }"
@@ -434,6 +434,48 @@
         </template>
       </template>
 
+      <!-- ── Mods ────────────────────────────────────────────────────
+           Panes Claude Code mods opened in this SDK session, drawn from the
+           tree the CLI hands over — see mod-surface.js. Several are tabs, as
+           the CLI's own frame draws them; the close mark asks the mod, which
+           may keep its pane open. -->
+      <div v-else-if="tab === 'mods'" class="sbx-sidepanel__pane sbx-modpane">
+        <div v-if="modPanes.length > 1" class="sbx-sidepanel__subtabs sbx-modpane__tabs">
+          <button
+            v-for="pane in modPanes"
+            :key="pane.id"
+            type="button"
+            class="sbx-sidepanel__subtab"
+            :class="{ 'is-active': pane.id === shownModPane?.id }"
+            :title="pane.plugin"
+            @click="showModPane(pane.id)"
+          >{{ pane.title }}</button>
+        </div>
+        <div v-if="shownModPane" class="sbx-modpane__head">
+          <span class="sbx-modpane__title">{{ shownModPane.title }}</span>
+          <span class="sbx-modpane__plugin">{{ shownModPane.plugin }}</span>
+          <span class="sbx-sidepanel__spacer"></span>
+          <button
+            type="button"
+            class="sbx-sidepanel__iconbtn"
+            data-tooltip="Close this pane"
+            aria-label="Close this pane"
+            @click="closeModPane(shownModPane.id)"
+          >
+            <SbIcon name="x" :size="12" />
+          </button>
+        </div>
+        <ModSurface
+          v-if="shownModPane"
+          :key="sessionId + ':' + shownModPane.id"
+          :session-id="sessionId"
+          component="Pane"
+          :instance-id="shownModPane.id"
+          :title="shownModPane.title"
+        />
+        <div v-else class="pv-empty">No mod has a pane open in this session.</div>
+      </div>
+
       <!-- ── Containers ──────────────────────────────────────────────── -->
       <div v-else-if="tab === 'containers'" class="sbx-sidepanel__pane sbx-sidepanel__pane--containers">
         <template v-if="containers.length">
@@ -667,6 +709,8 @@ import ProjectAvatar from './ProjectAvatar.vue';
 import DueChip from './DueChip.vue';
 import TodoProgress from './TodoProgress.vue';
 import NoteMetaBar from './NoteMetaBar.vue';
+import ModSurface from './ModSurface.vue';
+import { modState, refreshPanes, showPane, closePane } from '../mod-surface.js';
 import { useToday, overdueCount, nextDueHint } from '../todo-dates.js';
 
 // Two instances exist: beside the open session, and beside the Chat tab's
@@ -746,6 +790,16 @@ const projectPath = computed(() => {
   return groupProjects.value.includes(scopedProject.value) ? scopedProject.value : groupProjects.value[0];
 });
 const sessionId = computed(() => subject.value?.sessionId || '');
+
+// ── Mods ──────────────────────────────────────────────────────────
+const modPanes = computed(() => modState(sessionId.value)?.panes || []);
+const shownModPane = computed(() => {
+  const st = modState(sessionId.value);
+  return modPanes.value.find(p => p.id === st?.shownId) || modPanes.value[0] || null;
+});
+function showModPane(id) { showPane(sessionId.value, id); }
+function closeModPane(id) { closePane(sessionId.value, id); }
+watch(sessionId, (id) => { if (id) refreshPanes(id); }, { immediate: true });
 
 // Cached git counts for every project in the group, for the switcher's badges
 // and the group pane — the same SQLite row the Projects tab reads.

@@ -2298,10 +2298,10 @@ function renderViewItems(items, toolResults, opts) {
         break;
       }
       case 'thinking': {
-        const el = document.createElement('div');
-        el.className = 'jsonl-entry jsonl-assistant';
-        el.appendChild(makeThinking(item.text, false));
-        frag.appendChild(el);
+        // A row in the run of calls, as it is read off disk — so a turn that
+        // alternates reasoning and commands stays one framed block, and the
+        // next call's message merges into it (mergeToolGroups).
+        openToolGroup(frag).appendChild(makeThinking(item.text, false));
         break;
       }
       case 'tool_use': {
@@ -2539,9 +2539,12 @@ function renderJsonlEntry(entry, toolResultMap, opts) {
   };
 
   for (const block of contentBlocks) {
-    if (block.type !== 'tool_use') group = null;
+    // Reasoning between calls is part of the same run — "look, think, look
+    // again" is one step in the work, not three — so it joins the frame
+    // rather than breaking it.
+    if (block.type !== 'tool_use' && block.type !== 'thinking') group = null;
     if (block.type === 'thinking' && block.thinking) {
-      div.appendChild(makeThinking(block.thinking, false));
+      intoGroup(makeThinking(block.thinking, false));
     } else if (block.type === 'text' && block.text && block.text.trim()) {
       if (block._localCmd) {
         div.appendChild(renderLocalCommand(block._localCmd));

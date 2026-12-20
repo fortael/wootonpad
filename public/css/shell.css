@@ -87,7 +87,7 @@
 .sbx-topnav__account .account-dropdown-vue {
   left: 0;
   right: auto;
-  min-width: 260px;
+  min-width: 220px;
   top: calc(100% + 2px);
 }
 

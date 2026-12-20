@@ -264,7 +264,57 @@ window.api.onSessionDetected((tempId, realId) => {
   pollActiveSessions();
 });
 
-window.api.onSessionForked((oldId, newId) => {
+// `/clear` in a chat: the process goes on under a new id with an empty
+// conversation, and main has archived the old one. So the old row stays what it
+// was, and the open view moves on to a new session — pending, because there is
+// no transcript until something is said in it.
+function followClearedSession(oldId, newId) {
+  const old = sessionMap.get(oldId) || openSessions.get(oldId)?.session;
+  markSessionMode(oldId, null);
+  if (!old) { loadProjects(); return; }
+  old.archived = 1;
+
+  const now = new Date().toISOString();
+  const session = {
+    ...groupFields(old.group),
+    sessionId: newId, summary: 'New session', firstPrompt: '', projectPath: old.projectPath,
+    name: null, starred: 0, archived: 0, messageCount: 0, modified: now, created: now,
+    accountId: old.accountId,
+  };
+  const listPath = old.group
+    ? cachedAllProjects.find(p => p.sessions.some(s => s.sessionId === oldId))?.projectPath || null
+    : null;
+  const pending = {
+    session, projectPath: old.projectPath, folder: encodeProjectPath(listPath || old.projectPath), listPath,
+  };
+  pendingSessions.delete(oldId);
+  pendingSessions.set(newId, pending);
+  sessionMap.set(newId, session);
+  injectSessionRow(session, pending);
+
+  const entry = openSessions.get(oldId);
+  if (entry) {
+    entry.session = session;
+    openSessions.delete(oldId);
+    openSessions.set(newId, entry);
+  }
+  if (activeSessionId === oldId) {
+    setActiveSession(newId);
+    showTerminalHeader(session);
+  }
+  loadProjects();
+}
+
+window.api.onSessionForked((oldId, newId, { cleared } = {}) => {
+  const store = window.vueStore;
+  if (store?.sdkSessionIds?.has(oldId)) {
+    markSessionMode(newId, 'sdk');
+    const controls = store.carriedControls.get(oldId);
+    store.carriedControls.delete(oldId);
+    if (controls) store.carriedControls.set(newId, controls);
+  }
+  if (cleared) { followClearedSession(oldId, newId); return; }
+
   const entry = openSessions.get(oldId);
   if (!entry) return;
 

@@ -2,6 +2,7 @@
   <!-- A file dropped anywhere on the chat is meant for the next prompt; the
        composer is a thin strip at the bottom and aiming at it is work. -->
   <div
+    ref="rootRef"
     class="sbx-sdk"
     :class="{ 'is-asking': !!request, 'is-dropping': dropActive }"
     @dragenter="onDragEnter"
@@ -37,7 +38,31 @@
       {{ unknownCount }} message{{ unknownCount > 1 ? 's' : '' }} this build does not recognise — expand them above and report what they are.
     </div>
 
-    <div class="sbx-sdk__composer">
+    <!-- Claude's plans: cards in the transcript, as the official client draws
+         them. The transcript is built by hand, so each is teleported into a
+         node placePlans keeps in order. -->
+    <Teleport v-for="card in planList" :key="card.id" :to="planNode(card.id)">
+      <PlanCard :session-id="sessionId" :card="card" :render-entries="renderStepWork" :revision="planRevision" />
+    </Teleport>
+
+    <div ref="composerRef" class="sbx-sdk__composer">
+    <!-- What the session's mods put above the prompt: a band some mod draws,
+         toasts that pass, and one pinned line per mod — see mod-surface.js. -->
+    <div v-if="modToasts.length" class="sbx-modtoasts">
+      <div v-for="t in modToasts" :key="t.id" class="sbx-modtoast">
+        <span class="sbx-modtoast__plugin">{{ t.plugin }}</span>{{ t.text }}
+      </div>
+    </div>
+    <ModSurface
+      v-if="sessionId"
+      v-show="bandHooked"
+      class="sbx-modband"
+      :session-id="sessionId"
+      component="AbovePrompt"
+      instance-id="above-prompt"
+      :is-working="busy"
+      @hooked="bandHooked = $event"
+    />
     <!-- Claude is blocked on this. The turn is genuinely stopped until it is
          answered, which is why it sits above the composer rather than
          somewhere you could miss — and why it takes the keyboard. -->
@@ -156,6 +181,13 @@
         >{{ q }}</button>
       </div>
 
+      <BuddyMcp v-if="isManagerChat" />
+
+      <!-- `$.ui.status` lines: one per mod, pinned until it replaces or
+           clears its own, as the terminal pins them under the prompt. -->
+      <div v-if="modStatuses.length" class="sbx-modstatus">
+        <span v-for="[plugin, text] in modStatuses" :key="plugin" class="sbx-modstatus__line" :title="plugin">{{ text }}</span>
+      </div>
       <!-- Everything that changes how the next turn runs, on one line under
            the field: what Claude may do on the left, what it runs as on the
            right, and how full the window is at the end. -->
@@ -181,6 +213,8 @@
         >
           <option v-for="m in modeOptions" :key="m.value" :value="m.value">{{ m.label }}</option>
         </select>
+
+        <RemoteControl v-if="sessionId" :session-id="sessionId" :name="subject ? sessionTitle(subject) : ''" />
 
         <span class="sbx-sdk__spacer"></span>
 
@@ -262,8 +296,21 @@ import { matchProjects, projectMention } from '../project-mentions.js';
 import { promptButtons } from '../buddy-suggestions.js';
 import { openSidePanelFile } from '../side-panel-tabs.js';
 import { lastPromptAt } from '../turn-start.js';
+import ModSurface from './ModSurface.vue';
+import PlanCard from './PlanCard.vue';
+import BuddyMcp from './BuddyMcp.vue';
+import RemoteControl from './RemoteControl.vue';
+import { draftText, setDraftText, draftFiles, setDraftFiles, isStrayTyping } from '../drafts.js';
+import { sessionTitle } from '../session-title.js';
+import {
+  createPlan, foldEntry, planCards, deserializePlan, stripPlanCalls,
+} from '../../../session-plan.js';
+import { modState, refreshPanes, onModPaneOpened } from '../mod-surface.js';
+import { setSidePanelTab, panelTab } from '../side-panel-tabs.js';
 
 const bodyRef = ref(null);
+const rootRef = ref(null);
+const composerRef = ref(null);
 const inputRef = ref(null);
 const menuRef = ref(null);
 const draft = ref('');
@@ -366,6 +413,12 @@ const subject = computed(() => props.session || store.headerSession);
 
 const sessionId = computed(() => subject.value?.sessionId || '');
 
+// ── Mods ──────────────────────────────────────────────────────────
+// The band above the prompt draws only while a mod hooks it.
+const bandHooked = ref(false);
+const modToasts = computed(() => modState(sessionId.value)?.toasts || []);
+const modStatuses = computed(() => Object.entries(modState(sessionId.value)?.statuses || {}));
+
 /** Buddy rather than an ordinary session — see ChatApp.vue. */
 const isManagerChat = computed(() => !!subject.value?.isManagerChat);
 
@@ -400,6 +453,126 @@ let toolNodes = new Map();
 // result whose call has scrolled out of the window is what needs it. Kept for
 // the life of the view: it is two short strings per call.
 let toolNames = new Map();
+
+// ── Plan ──────────────────────────────────────────────────────────
+//
+// The checklist under the latest message. Folded from the whole transcript by
+// main (this view only loads the end of one), then kept current from the live
+// stream. Its calls are taken out of the transcript: the list already says
+// everything they would. See session-plan.js.
+
+let plan = createPlan();
+/** Every plan of the session, oldest first; the last may still be running. */
+const planList = ref([]);
+/** Live messages so far, for a step that is open while it is worked on. */
+const planRevision = ref(0);
+/** plan id → the node its card is drawn into. */
+const planNodes = new Map();
+/** The cards still under the latest message, rather than up in the history. */
+let planTail = [];
+// Ids of plan calls taken out, so their answers go too.
+const planCallIds = new Set();
+// Live messages folded while the file was being read, refolded on top of it.
+let planBacklog = null;
+
+function planNode(id) {
+  if (!planNodes.has(id)) planNodes.set(id, document.createElement('div'));
+  return planNodes.get(id);
+}
+
+function foldPlan(message) {
+  foldEntry(plan, message);
+  planBacklog?.push(message);
+  planRevision.value++;
+  planList.value = planCards(plan);
+}
+
+async function loadPlan() {
+  const id = sessionId.value;
+  if (!id || planBacklog) return;
+  planBacklog = [];
+  try {
+    const res = await window.api.sessionPlan(id);
+    if (sessionId.value !== id || !res?.ok) return;
+    const fresh = deserializePlan(res.plan);
+    for (const message of planBacklog) foldEntry(fresh, message);
+    plan = fresh;
+    planList.value = planCards(plan);
+  } catch {
+    /* No transcript yet; the live stream builds the plan. */
+  } finally {
+    planBacklog = null;
+  }
+}
+
+/**
+ * One step's work as chat rows. They are copies of rows that may also be in the
+ * transcript, so they give up the ids by which a late result finds its call.
+ */
+function renderStepWork(entries) {
+  const frag = renderWindow(entries);
+  for (const el of frag.querySelectorAll('[data-tool-use-id], [data-orphan-for]')) {
+    delete el.dataset.toolUseId;
+    delete el.dataset.orphanFor;
+  }
+  return frag;
+}
+
+/** When an entry was sent — read off disk it is on the entry, live on its stamp. */
+function entryTime(el) {
+  return Number(el.dataset.ts || el.querySelector(':scope > .jsonl-when')?.dataset.ts) || 0;
+}
+
+/**
+ * Keep the cards where they belong: a plan with work left goes under the latest
+ * message, and a finished one stays with the turn that finished it — above the
+ * next prompt, or above whatever the next plan began with.
+ *
+ * A node is moved only when it is in the wrong place: re-inserting one restarts
+ * its spinner.
+ */
+function placePlans() {
+  const body = bodyRef.value;
+  if (!body) return;
+  const cards = planList.value;
+  for (const [id, node] of planNodes) {
+    if (!cards.some(c => c.id === id)) { node.remove(); planNodes.delete(id); }
+  }
+  if (!cards.length) { planTail = []; return; }
+
+  const entries = [...body.querySelectorAll(':scope > .jsonl-entry')]
+    .filter(el => !tailOrder().includes(el))
+    .map(el => ({ el, at: entryTime(el), prompt: el.classList.contains('jsonl-user') }));
+  const after = cards.map((card, i) => {
+    if (!card.doneAt) return null;
+    const nextPlan = cards[i + 1]?.startedAt || Infinity;
+    return entries.find(e => e.at > card.doneAt && (e.prompt || e.at >= nextPlan))?.el || null;
+  });
+  planTail = cards.filter((_, i) => !after[i]).map(c => planNode(c.id));
+
+  // Last first, so each has the one below it to stand on.
+  let below = null;
+  let belowFor;
+  for (let i = cards.length - 1; i >= 0; i--) {
+    const node = planNode(cards[i].id);
+    const next = after[i];
+    if (next && next === entries[0].el && historyHasMore) {
+      // Its turn is on a page not loaded yet; loadEarlier asks again.
+      node.remove();
+      continue;
+    }
+    if (belowFor !== next) {
+      belowFor = next;
+      const dayline = next?.previousElementSibling;
+      below = next ? (dayline?.classList.contains('sbx-dayline') ? dayline : next)
+        : (workingEl?.parentNode === body ? workingEl : null);
+    }
+    if (node.parentNode !== body || node.nextElementSibling !== below) body.insertBefore(node, below);
+    below = node;
+  }
+}
+
+watch(planList, () => { placePlans(); stickBottom(); }, { flush: 'post' });
 
 // ── Rendering ─────────────────────────────────────────────────────
 //
@@ -454,11 +627,11 @@ function stickBottom() {
   if (pinned && el) el.scrollTop = BOTTOM;
 }
 
-// The working indicator and the two paragraphs being streamed all live at the
-// end of the transcript, in this order, so finished messages have to go in
+// The working indicator, the current plan and the two paragraphs being streamed
+// all live at the end of the transcript, in this order, so finished messages have to go in
 // front of them rather than after.
 function tailOrder() {
-  return [thinkEl, liveEl, workingEl];
+  return [thinkEl, liveEl, ...planTail, workingEl];
 }
 
 /** The first tail element still in the transcript — where finished work ends. */
@@ -509,6 +682,7 @@ function append(nodes) {
   // message, so this is re-read rather than gated: it is attribute reads over
   // the transcript's own children, and it writes only where the answer moved.
   refreshStamps(el);
+  placePlans();
   // Only chase the bottom if the user was already there — otherwise reading
   // back through a long turn would be yanked away on every message.
   stickBottom();
@@ -856,8 +1030,20 @@ function handle(message) {
   // Nothing below this writes anywhere but the transcript, and building the
   // nodes is the expensive half — so a view with no transcript to write into
   // stops here rather than after the work is already done.
+  // The CLI reports this only once a check has kept the call waiting a while.
+  if (message?.subtype === 'permission_check_status') {
+    activity.value = message.status === 'checking' ? 'Checking permission' : '';
+  }
+  // `/clear`: this view is about to be replaced by the next session's, and the
+  // process keeps its settings while that one has no transcript to read them from.
+  if (message?.type === 'conversation_reset') {
+    store.carriedControls.set(sessionId.value, {
+      permissionMode: permissionMode.value, model: model.value, effort: effort.value,
+    });
+  }
+  if (message?.type === 'assistant' || message?.type === 'user') foldPlan(message);
   if (!bodyRef.value) return;
-  const items = normalize(message);
+  const items = normalize(stripPlanCalls(message, planCallIds));
 
   for (const item of items) {
     if (item.kind === 'unknown') unknownCount.value++;
@@ -881,6 +1067,8 @@ function handle(message) {
       busy.value = false;
       toolNodes.clear();
       refreshContext();
+      // The file is flush now; it is the truth the live fold approximates.
+      loadPlan();
       // The turn just added marks to the rail — at the very least its own end,
       // and possibly a compact. The rail is drawn from the file.
       loadLandmarks();
@@ -1101,9 +1289,27 @@ async function send() {
 
 /** @type {import('vue').Ref<Array<object>>} images and files for the next prompt */
 const attachments = ref([]);
+// What was left unsent here last time — see drafts.js.
+draft.value = draftText(sessionId.value);
+attachments.value = draftFiles(sessionId.value);
+watch(draft, text => setDraftText(sessionId.value, text));
+watch(attachments, list => setDraftFiles(sessionId.value, list));
+
+/** Typing with nothing focused, while this chat is the one on screen. */
+function onStrayKey(event) {
+  const input = inputRef.value;
+  if (request.value || !input || !isStrayTyping(event, document.activeElement, document.body)) return;
+  // Buddy's chat and a session's can both be laid out, one over the other, and
+  // a dialog over either: only what is really on top takes the keys.
+  const box = input.getBoundingClientRect();
+  const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  if (top === input) input.focus();
+}
+
 const fileInputRef = ref(null);
 const dropActive = ref(false);
-let attachmentSeq = 0;
+// Past the ids of whatever was restored.
+let attachmentSeq = Math.max(0, ...attachments.value.map(item => Number(item.id.slice(1)) || 0));
 
 function removeAttachment(id) {
   attachments.value = attachments.value.filter(item => item.id !== id);
@@ -1349,6 +1555,16 @@ async function applyStoredControls(entries) {
   const id = sessionId.value;
   const found = controlsFromTranscript(entries);
   if (!id) return;
+
+  // The session is already running on these; they only have to be shown.
+  const carried = store.carriedControls.get(id);
+  if (carried) {
+    store.carriedControls.delete(id);
+    permissionMode.value = carried.permissionMode;
+    effort.value = carried.effort;
+    if (carried.model) { model.value = carried.model; modelPinned = true; }
+    return;
+  }
 
   const defaults = await launchDefaults();
   if (sessionId.value !== id) return;             // switched away mid-read
@@ -1811,6 +2027,9 @@ function onBodyClick(event) {
 /** @type {Array<(() => void)|undefined>} one disposer per IPC subscription */
 const subscriptions = [];
 
+/** @type {ResizeObserver|null} */
+let composerWatch = null;
+
 /** The clock that re-reads the relative timestamps already on screen. */
 let whenTimer = 0;
 
@@ -2079,7 +2298,9 @@ function armAutoPage() {
 
 /** Render one window into a fragment, newest last. Returns null if empty. */
 function renderWindow(rawEntries) {
-  const entries = mergeLocalCommandEntries(rawEntries || []);
+  const entries = mergeLocalCommandEntries(rawEntries || [])
+    .map(entry => stripPlanCalls(entry, planCallIds))
+    .filter(entry => !Array.isArray(entry.message?.content) || entry.message.content.length);
   // A tool's result lands in a later entry than its call. Collect them first
   // so each call renders with its own result folded in, as the transcript
   // viewer does — and with it the entry's own timestamp, which is the only
@@ -2152,11 +2373,13 @@ async function loadHistory() {
     const body = bodyRef.value;
     if (!body) return;
     const frag = renderWindow(result.entries);
-    if (frag.childNodes.length) body.appendChild(frag);
+    // The plan can be read first, and it goes under what it is the plan for.
+    if (frag.childNodes.length) body.insertBefore(frag, tail());
     adoptOrphanResults(body);
     refreshTopAffordance();
     shownDay = refreshDayMarkers(body);
     refreshStamps(body);
+    placePlans();
     // Over the next few frames, not once: every entry carries
     // `content-visibility: auto`, so the transcript's height right after the
     // first paint is an estimate that is about to be replaced by the real one.
@@ -2294,6 +2517,7 @@ async function loadEarlier(before) {
     // day it no longer starts, so the separators are rebuilt rather than added to.
     shownDay = refreshDayMarkers(body);
     refreshStamps(body);
+    placePlans();
 
     holdInPlace(body, held);
     readScroll();
@@ -2400,6 +2624,8 @@ async function releaseOldMessages() {
 }
 
 onMounted(() => {
+  // Panes a mod opened before this view mounted were pushed to nobody.
+  refreshPanes(sessionId.value);
   // This view is keyed by session id, so it is torn down and rebuilt on every
   // switch. Each subscription's disposer is kept and called on unmount: a stale
   // listener is not harmless here, because the id it guards on is read off the
@@ -2409,6 +2635,15 @@ onMounted(() => {
     window.api.onSdkMessage((id, message) => {
       if (id !== sessionId.value) return;
       handle(message);
+    }),
+
+    // A mod opening its pane is the mod asking to be seen, as the terminal
+    // shows it unasked. Opened only over a closed panel: a pane someone has
+    // chosen to look at is not taken from them.
+    onModPaneOpened((id) => {
+      if (id !== sessionId.value) return;
+      const scope = isManagerChat.value ? 'chat' : 'session';
+      if (!panelTab(scope)) setSidePanelTab('mods', scope);
     }),
 
     // The same status the board draws from — see applySessionStatus in app.js.
@@ -2445,6 +2680,15 @@ onMounted(() => {
   );
 
   bodyRef.value?.addEventListener('scroll', readScroll, { passive: true });
+  // The composer lies over the end of the transcript and is as tall as what is
+  // in it — a mod's band, a question, a long draft — so the transcript is told
+  // how much room to leave. See --sbx-composer-h in session-view.css.
+  composerWatch = new ResizeObserver(() => {
+    if (!composerRef.value) return;
+    rootRef.value?.style.setProperty('--sbx-composer-h', `${composerRef.value.offsetHeight}px`);
+    stickBottom();
+  });
+  composerWatch.observe(composerRef.value);
   bodyRef.value?.addEventListener('click', onBodyClick);
   // The three ways a reader asks for more of the history. A scroll this
   // component performed itself is deliberately not one of them.
@@ -2462,15 +2706,18 @@ onMounted(() => {
   // After the history, so the working row lands under it rather than above.
   Promise.resolve(loadHistory()).then(sendQueuedPrompt).then(seedBusyFromTracker);
   loadLandmarks();
+  loadPlan();
   loadPending();
   loadModels();
   loadCommands();
   loadFiles();
   refreshContext();
-  nextTick(() => inputRef.value?.focus());
+  nextTick(() => { autoGrow(); inputRef.value?.focus(); });
+  document.addEventListener('keydown', onStrayKey);
 });
 
 onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onStrayKey);
   if (turnWatchdog) clearTimeout(turnWatchdog);
   clearTimeout(livePaintTimer);
   livePaintTimer = 0;
@@ -2479,6 +2726,7 @@ onBeforeUnmount(() => {
   workingTimer = 0;
   clearInterval(whenTimer);
   whenTimer = 0;
+  composerWatch?.disconnect();
   for (const off of subscriptions) off?.();
   subscriptions.length = 0;
   topEl = null;

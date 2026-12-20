@@ -135,27 +135,37 @@
 
       <!-- ── Facts ────────────────────────────────────────────────── -->
       <div class="sbx-smenu__info">
-        <span class="sbx-smenu__sectiontitle">Session</span>
-
-        <dl class="sbx-smenu__rows">
-          <div v-for="row in rows" :key="row.label" class="sbx-smenu__row">
-            <dt>{{ row.label }}</dt>
-            <dd :title="row.title || undefined">{{ row.value }}</dd>
-          </div>
-        </dl>
-
-        <p v-if="metaPending" class="sbx-smenu__muted">Reading the transcript…</p>
-        <p v-else-if="metaError" class="sbx-smenu__error">{{ metaError }}</p>
-
-        <template v-if="firstPrompt">
-          <span class="sbx-smenu__sectiontitle">First prompt</span>
-          <p class="sbx-smenu__prompt">{{ firstPrompt }}</p>
-        </template>
-
-        <button type="button" class="sbx-smenu__copy" @click="copyId">
-          <SbIcon :name="copied ? 'check' : 'copy'" :size="11" tone="muted" />
-          <span>{{ copied ? 'Copied' : id }}</span>
+        <button
+          type="button"
+          class="sbx-smenu__fold"
+          :aria-expanded="factsOpen"
+          @click="toggleFacts"
+        >
+          <span class="sbx-smenu__sectiontitle">Session</span>
+          <SbIcon name="chevron-down" :size="12" tone="muted" />
         </button>
+
+        <template v-if="factsOpen">
+          <dl class="sbx-smenu__rows">
+            <div v-for="row in rows" :key="row.label" class="sbx-smenu__row">
+              <dt>{{ row.label }}</dt>
+              <dd :title="row.title || undefined">{{ row.value }}</dd>
+            </div>
+          </dl>
+
+          <p v-if="metaPending" class="sbx-smenu__muted">Reading the transcript…</p>
+          <p v-else-if="metaError" class="sbx-smenu__error">{{ metaError }}</p>
+
+          <template v-if="firstPrompt">
+            <span class="sbx-smenu__sectiontitle">First prompt</span>
+            <p class="sbx-smenu__prompt">{{ firstPrompt }}</p>
+          </template>
+
+          <button type="button" class="sbx-smenu__copy" @click="copyId">
+            <SbIcon :name="copied ? 'check' : 'copy'" :size="11" tone="muted" />
+            <span>{{ copied ? 'Copied' : id }}</span>
+          </button>
+        </template>
       </div>
 
       <!-- Last, below the facts: the one irreversible item here, kept out of
@@ -231,6 +241,7 @@ function close() {
   open.value = false;
   // Reopening should land on the action list, not on a half-typed name.
   renaming.value = false;
+  factsOpen.value = false;
   document.removeEventListener('mousedown', onDocDown);
   document.removeEventListener('keydown', onKey);
   window.removeEventListener('resize', close);
@@ -243,7 +254,6 @@ function toggle() {
   document.addEventListener('keydown', onKey);
   window.addEventListener('resize', close);
   place();
-  loadMeta();
 }
 
 onUnmounted(close);
@@ -292,6 +302,18 @@ async function remove() {
 }
 
 // ── Facts ─────────────────────────────────────────────────────────
+// Folded until asked for: the menu is opened for its actions, and the facts
+// made it taller than the window. The transcript is read only then, too.
+const factsOpen = ref(false);
+
+async function toggleFacts() {
+  factsOpen.value = !factsOpen.value;
+  nextTick(place);
+  if (!factsOpen.value) return;
+  await loadMeta();
+  place();
+}
+
 const meta = ref(null);
 const metaPending = ref(false);
 const metaError = ref('');

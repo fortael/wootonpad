@@ -99,7 +99,7 @@ import UsageRing from './UsageRing.vue';
 import SessionMenu from './SessionMenu.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import { focusLevel } from '../board-focus.js';
-import { contextPercent, formatContextLabel } from '../context-window.js';
+import { contextPercent, formatContextLabel, contextTokensFor } from '../context-window.js';
 import { freshnessOpacity } from '../freshness.js';
 import { sessionChurn } from '../session-churn.js';
 import { sessionTitle, sessionSubtitle, sessionFirstPrompt, titlePending } from '../session-title.js';
@@ -163,6 +163,9 @@ const dim = computed(() =>
 const focus = computed(() => store.boardFocus.get(id.value) || 0);
 const level = computed(() => focusLevel(focus.value));
 
-const contextPct = computed(() => contextPercent(props.session.contextTokens, props.session));
-const contextLabel = computed(() => formatContextLabel(props.session.contextTokens, props.session));
+// Through contextTokensFor, so an open session's ring and its own footer
+// cannot disagree — see context-window.js.
+const contextTokens = computed(() => contextTokensFor(props.session));
+const contextPct = computed(() => contextPercent(contextTokens.value, props.session));
+const contextLabel = computed(() => formatContextLabel(contextTokens.value, props.session));
 </script>

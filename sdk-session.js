@@ -17,6 +17,7 @@
 // what a session's status is; it reports `session_state_changed`, which the
 // CLI calls the authoritative turn-over signal, to whoever is listening.
 
+const { randomUUID } = require('crypto');
 const { HOOK_EVENTS } = require('./hook-settings');
 const { stripInheritedClaudeEnv } = require('./claude-env');
 
@@ -183,6 +184,8 @@ async function startSdkSession(sessionId, opts) {
     realSessionId: sessionId,
     projectPath: opts.projectPath,
     inputs,
+    // Ids of the prompts sent from here, to know their echoes by.
+    sent: new Set(),
     abort,
     exited: false,
     startedAt: Date.now(),
@@ -208,6 +211,10 @@ async function startSdkSession(sessionId, opts) {
     // Partial messages are what makes the answer appear as it is written
     // rather than in one lump when the turn ends.
     includePartialMessages: true,
+    // A prompt sent from a phone over Remote Control is only reported with
+    // this on; without it the chat shows an answer to nothing. It also echoes
+    // the prompts sent from here, which isOwnEcho takes back out.
+    extraArgs: { 'replay-user-messages': null },
     // The CLI runs as a child process; without this its stderr goes nowhere
     // and a session that fails to start is indistinguishable from one that is
     // simply quiet.
@@ -223,6 +230,10 @@ async function startSdkSession(sessionId, opts) {
     // way stayed unnamed.
     env: {
       ...stripInheritedClaudeEnv(process.env),
+      // The CLI gives a non-interactive session no task tools (TaskCreate,
+      // TaskUpdate) unless asked — and they are what the chat's pinned plan
+      // is drawn from. See session-plan.js.
+      CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
       ...(opts.env || {}),
       PATH: deps.claudeChildPath(),
     },
@@ -349,6 +360,7 @@ async function startSdkSession(sessionId, opts) {
     return { ok: false, error: err.message };
   }
   entry.query = q;
+  attachModSurface(entry);
 
   // Drained in the background: query() is an async generator that runs for the
   // life of the session, so awaiting it here would never return.
@@ -367,7 +379,7 @@ async function startSdkSession(sessionId, opts) {
       }
     } finally {
       entry.exited = true;
-      sessions.delete(sessionId);
+      forget(entry);
       opts.onState?.(entry.realSessionId, 'exited');
       log.info(`[sdk] session=${entry.realSessionId} ended`);
     }
@@ -395,13 +407,26 @@ function route(entry, message, opts) {
       .catch(err => log.warn(`[sdk] session=${entry.realSessionId} effort=${level} refused: ${err.message}`));
   }
 
+  // `/clear` ends the conversation, not the process: the next `init` carries a
+  // new id and the old transcript is closed. That id is the one to follow —
+  // `new_conversation_id` here is a different one.
+  if (message.type === 'conversation_reset') entry.cleared = message.trigger === 'clear';
+
   if (message.type === 'system' && message.subtype === 'init' && message.session_id) {
     if (message.session_id !== entry.realSessionId) {
       const previous = entry.realSessionId;
+      const cleared = !!entry.cleared;
       entry.realSessionId = message.session_id;
-      log.info(`[sdk] session=${previous} re-keyed to ${message.session_id}`);
-      opts.onSessionId?.(previous, message.session_id);
+      // The cleared conversation can be opened again while this process goes on
+      // with the next one, so its id must stop leading here.
+      if (cleared) {
+        forget(entry);
+        sessions.set(message.session_id, entry);
+      }
+      log.info(`[sdk] session=${previous} ${cleared ? 'cleared, now' : 're-keyed to'} ${message.session_id}`);
+      opts.onSessionId?.(previous, message.session_id, { cleared });
     }
+    entry.cleared = false;
   }
 
   // Status, when the caller has not wired lifecycle hooks. With `onHook` the
@@ -426,6 +451,9 @@ function route(entry, message, opts) {
     }
   }
 
+  if (message.type === 'system' && message.subtype === 'bridge_state') noteRemoteState(entry, message);
+
+  if (isOwnEcho(entry, message)) return;
   opts.onMessage?.(entry.realSessionId, message);
 }
 
@@ -439,7 +467,9 @@ function sendSdkInput(sessionId, content) {
   const entry = find(sessionId);
   if (!entry || entry.exited) return { ok: false, error: 'No such session' };
   if (!isPromptContent(content)) return { ok: false, error: 'Empty input' };
-  entry.inputs.push(userMessage(content));
+  const message = { ...userMessage(content), uuid: randomUUID() };
+  entry.sent.add(message.uuid);
+  entry.inputs.push(message);
   return { ok: true };
 }
 
@@ -498,7 +528,122 @@ const setSdkEffort = (sessionId, effortLevel) =>
 const getSdkContextUsage = (sessionId) =>
   sdkControl(sessionId, q => q.getContextUsage({ detail: 'full' }));
 
+// ── Mods (plugin UI) ──────────────────────────────────────────────
+//
+// A Claude Code mod draws through `ui.render` hooks, and the CLI draws them
+// itself in a terminal. Headless — which is what the SDK runs — it draws for
+// whoever attaches as a remote surface, over control requests the SDK does not
+// type but carries: `ui_attach` puts us on the roster, `ui_render` asks for
+// one site's tree, `ui_press`/`ui_input`/`ui_select` run a handler, and the
+// CLI pushes `ui_panes`, `ui_invalidate`, `ui_status`, `ui_toast` as system
+// messages through the ordinary stream. We attach as `desktop`, the surface
+// whose element table (Svg, Input, Select) a page can draw whole.
+
+const MOD_SURFACE = 'desktop';
+const MOD_CLIENT_ID = 'wootonpad';
+
+// Everything the renderer may ask for. Not a passthrough: the control channel
+// also carries requests that change settings or end the session.
+const MOD_REQUESTS = new Set([
+  'ui_render', 'ui_press', 'ui_input', 'ui_select',
+  'ui_panes', 'ui_pane_show', 'ui_pane_focus', 'ui_close', 'ui_scroll',
+]);
+
+/**
+ * Join the session's roster of surfaces. Sent as soon as the query exists: a
+ * mod opens its pane from `session.start`, and a pane opened while no surface
+ * that places panes is attached waits unplaced.
+ */
+function attachModSurface(entry) {
+  const q = entry.query;
+  if (typeof q?.request !== 'function') return;
+  q.request({ subtype: 'ui_attach', surface: MOD_SURFACE, client_id: MOD_CLIENT_ID })
+    .then(() => log.debug(`[sdk] session=${entry.realSessionId} mod surface attached`))
+    // A CLI that predates mods answers "Unsupported control request subtype";
+    // that is a session with no mods, not a failure.
+    .catch(err => log.debug(`[sdk] session=${entry.realSessionId} mod surface refused: ${err.message}`));
+}
+
+/**
+ * One mod control request from the renderer: surface and client filled in, so
+ * the page never names them.
+ */
+function sdkModRequest(sessionId, body) {
+  if (!body || !MOD_REQUESTS.has(body.subtype)) {
+    return Promise.resolve({ ok: false, error: `Not a mod request: ${body?.subtype}` });
+  }
+  return sdkControl(sessionId, async (q) => {
+    const withClient = { ...body, client_id: MOD_CLIENT_ID };
+    if (body.subtype !== 'ui_panes') withClient.surface = MOD_SURFACE;
+    // A press may carry its site's ui_render body, to be answered with the redraw.
+    if (body.render) withClient.render = { ...body.render, surface: MOD_SURFACE, client_id: MOD_CLIENT_ID };
+    const res = await q.request(withClient);
+    return res?.response ?? res;
+  });
+}
+
 /** Change the permission mode of a live session. */
+// ── Remote Control ────────────────────────────────────────────────
+//
+// The session shown and steered from claude.ai/code and the Claude app, under
+// the account it runs as. The terminal has `/remote-control` for this; the SDK
+// has `enableRemoteControl`, which works and is missing from its types and
+// docs, so its presence is checked rather than assumed. The link lasts as long
+// as this process does. Connection changes arrive as `system/bridge_state`.
+
+const REMOTE_OFF = { state: 'off', url: '', error: '' };
+
+/** States after which the session is no longer reachable from outside. */
+const REMOTE_ENDED = new Set(['failed', 'policy_disabled']);
+
+/**
+ * An echoed user message the chat must not draw: one it already drew when it
+ * was sent, or one nobody typed (a reminder, a finished background task).
+ */
+function isOwnEcho(entry, message) {
+  if (message.type !== 'user' || !message.isReplay) return false;
+  if (entry.sent.has(message.uuid) || message.isSynthetic) return true;
+  return !!message.origin && message.origin.kind !== 'human';
+}
+
+function noteRemoteState(entry, message) {
+  // A straggler from a link already turned off.
+  if (!entry.remote || entry.remote.state === 'off') return;
+  if (REMOTE_ENDED.has(message.state)) {
+    entry.remote = { state: 'failed', url: '', error: message.detail || 'Remote Control disconnected.' };
+    log.warn(`[sdk] session=${entry.realSessionId} remote control ended: ${entry.remote.error}`);
+  } else {
+    entry.remote.state = message.state === 'reconnecting' ? 'reconnecting' : 'on';
+  }
+}
+
+/** @returns {{ state: 'off'|'starting'|'on'|'reconnecting'|'failed', url: string, error: string }} */
+function getSdkRemote(sessionId) {
+  return find(sessionId)?.remote || REMOTE_OFF;
+}
+
+/** Turn it on or off. Resolves to the state it ended up in. */
+async function setSdkRemote(sessionId, enabled, name) {
+  const entry = find(sessionId);
+  if (!entry || entry.exited || !entry.query) return { ...REMOTE_OFF, state: 'failed', error: 'The session is not running.' };
+  if (typeof entry.query.enableRemoteControl !== 'function') {
+    return { ...REMOTE_OFF, state: 'failed', error: 'This version of the Agent SDK has no Remote Control.' };
+  }
+  entry.remote = enabled ? { ...REMOTE_OFF, state: 'starting' } : { ...REMOTE_OFF };
+  const mine = entry.remote;
+  try {
+    const res = await entry.query.enableRemoteControl(!!enabled, enabled ? (name || undefined) : undefined);
+    // Turned the other way, or failed, while this was being answered.
+    if (entry.remote !== mine) return entry.remote;
+    if (enabled) Object.assign(mine, { state: 'on', url: res?.session_url || res?.connect_url || '' });
+    log.info(`[sdk] session=${entry.realSessionId} remote control ${enabled ? 'on' : 'off'}`);
+  } catch (err) {
+    log.warn(`[sdk] session=${entry.realSessionId} remote control refused: ${err.message}`);
+    if (entry.remote === mine) entry.remote = { ...REMOTE_OFF, state: 'failed', error: err.message };
+  }
+  return entry.remote;
+}
+
 async function setSdkPermissionMode(sessionId, mode) {
   const entry = find(sessionId);
   if (!entry || entry.exited) return { ok: false, error: 'No such session' };
@@ -517,12 +662,18 @@ function stopSdkSession(sessionId) {
   entry.exited = true;
   try { entry.inputs.close(); } catch {}
   try { entry.abort.abort(); } catch {}
-  sessions.delete(entry.sessionId);
+  forget(entry);
   return { ok: true };
 }
 
 function stopAllSdkSessions() {
   for (const id of [...sessions.keys()]) stopSdkSession(id);
+}
+
+/** Off the list, and not by the id it started under: after a `/clear` that can
+ * be another session's. */
+function forget(entry) {
+  for (const [key, value] of sessions) if (value === entry) sessions.delete(key);
 }
 
 /** Sessions are addressable by the id they were started with or their real one. */
@@ -560,6 +711,9 @@ module.exports = {
   setSdkModel,
   setSdkEffort,
   getSdkContextUsage,
+  getSdkRemote,
+  setSdkRemote,
+  sdkModRequest,
   sendSdkInput,
   interruptSdkSession,
   setSdkPermissionMode,

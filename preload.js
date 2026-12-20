@@ -72,6 +72,8 @@ contextBridge.exposeInMainWorld('api', {
   // Everything the chat's timeline rail draws: compacts, errors, day changes
   // and the end of each turn.
   sessionLandmarks: (sessionId) => ipcRenderer.invoke('session-landmarks', sessionId),
+  sessionPlan: (sessionId) => ipcRenderer.invoke('session-plan', sessionId),
+  sessionPlanStep: (sessionId, planId, stepKey) => ipcRenderer.invoke('session-plan-step', sessionId, planId, stepKey),
   // Which record a moment in time is, so a chat that has released its oldest
   // messages knows where to page from.
   sessionRecordAt: (sessionId, ms) => ipcRenderer.invoke('session-record-at', sessionId, ms),
@@ -116,6 +118,8 @@ contextBridge.exposeInMainWorld('api', {
   // already on disk; installing runs `claude plugin …` as that account.
   getPluginCatalog: (id, options) => ipcRenderer.invoke('get-plugin-catalog', id, options),
   pluginCommand: (id, action, options) => ipcRenderer.invoke('plugin-command', id, action, options),
+  accountModsPlan: (id) => ipcRenderer.invoke('account-mods-plan', id),
+  accountCopyMods: (id) => ipcRenderer.invoke('account-copy-mods', id),
   getHomedir: () => ipcRenderer.invoke('get-homedir'),
   getEffectiveSettings: (projectPath) => ipcRenderer.invoke('get-effective-settings', projectPath),
   runScheduleNow: (filePath) => ipcRenderer.invoke('run-schedule-now', filePath),
@@ -228,10 +232,13 @@ contextBridge.exposeInMainWorld('api', {
   getUnreadSeen: () => ipcRenderer.invoke('unread-seen-get'),
   setUnreadSeen: (map) => ipcRenderer.invoke('unread-seen-set', map),
   sdkSetModel: (sessionId, model) => ipcRenderer.invoke('sdk-set-model', sessionId, model),
+  sdkRemoteState: (sessionId) => ipcRenderer.invoke('sdk-remote-state', sessionId),
+  sdkSetRemote: (sessionId, enabled, name) => ipcRenderer.invoke('sdk-set-remote', sessionId, enabled, name),
   sdkSetEffort: (sessionId, effort) => ipcRenderer.invoke('sdk-set-effort', sessionId, effort),
+  sdkModRequest: (sessionId, body) => ipcRenderer.invoke('sdk-mod-request', sessionId, body),
   sdkContextUsage: (sessionId) => ipcRenderer.invoke('sdk-context-usage', sessionId),
   onSessionForked: (callback) => {
-    ipcRenderer.on('session-forked', (_event, oldId, newId) => callback(oldId, newId));
+    ipcRenderer.on('session-forked', (_event, oldId, newId, info) => callback(oldId, newId, info || {}));
   },
 
   // Group sessions — one session over several projects. See session-groups.js.
@@ -248,6 +255,11 @@ contextBridge.exposeInMainWorld('api', {
   managerChatDefaultPrompt: () => ipcRenderer.invoke('manager-chat-default-prompt'),
   managerChatDefaultStyle: () => ipcRenderer.invoke('manager-chat-default-style'),
   // Dev builds only: the assistant's tools, and a way to run the read-only ones.
+  // Buddy's tools over local HTTP, for agents outside the app — buddy-mcp.js.
+  buddyMcpStatus: () => ipcRenderer.invoke('buddy-mcp-status'),
+  buddyMcpSet: (enabled) => ipcRenderer.invoke('buddy-mcp-set', enabled),
+  buddyMcpChangePort: () => ipcRenderer.invoke('buddy-mcp-change-port'),
+  onBuddyMcpChanged: (callback) => subscribe('buddy-mcp-changed', callback),
   wootonMcpTools: () => ipcRenderer.invoke('wooton-mcp-tools'),
   wootonMcpRun: (name, args) => ipcRenderer.invoke('wooton-mcp-run', name, args),
   // A session the assistant started. The renderer adds its row; it does not
