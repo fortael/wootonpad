@@ -397,8 +397,8 @@
 
 .sbx-unread__pip {
   position: absolute;
-  left: -3px;
-  bottom: -3px;
+  left: -2px;
+  bottom: -2px;
   width: 8px;
   height: 8px;
   border-radius: var(--radius-full);
@@ -498,7 +498,9 @@
   width: 22px;
   height: 22px;
   flex: none;
-  border-radius: var(--radius-xs);
+  /* Round, like the ring and the chip it sits in: a square's corners ran into
+     the circle around the open one. */
+  border-radius: var(--radius-full);
   box-shadow: 0 0 0 var(--border-width-thick) color-mix(in srgb, var(--sbx-tone) 65%, transparent);
   display: flex;
   align-items: center;
