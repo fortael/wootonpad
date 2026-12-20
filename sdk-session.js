@@ -20,6 +20,7 @@
 const { randomUUID } = require('crypto');
 const { HOOK_EVENTS } = require('./hook-settings');
 const { stripInheritedClaudeEnv } = require('./claude-env');
+const { foldTask } = require('./session-tasks');
 
 // The SDK ships as ESM and main.js is CommonJS, so the import is dynamic and
 // deferred: a user who never opens an SDK session never pays for loading it.
@@ -154,6 +155,8 @@ function isPromptContent(content) {
  * @param {string} [opts.forkFrom]    resume this id and fork into `sessionId`
  * @param {string} [opts.permissionMode]
  * @param {string} [opts.model]
+ * @param {string} [opts.fallbackModel]  for when the model is overloaded
+ * @param {boolean} [opts.promptSuggestions]
  * @param {string[]} [opts.additionalDirectories]  extra working roots
  * @param {Record<string,object>|(() => Promise<Record<string,object>>)} [opts.mcpServers]
  * @param {(sessionId: string) => string} [opts.promptContext]
@@ -167,6 +170,8 @@ function isPromptContent(content) {
  *   gate that also sees tools the CLI would never ask about, like Read
  * @param {Record<string,string>} [opts.env]
  * @param {(sessionId: string, message: object) => void} opts.onMessage
+ * @param {(sessionId: string, tasks: object[]) => void} [opts.onTasks]  what is
+ *   running now, each time that changes — session-tasks.js
  * @param {(sessionId: string, state: string) => void} [opts.onState]
  * @param {(sessionId: string, realId: string) => void} [opts.onSessionId]
  * @param {(toolName: string, input: object, ctx: object, liveSessionId: string) => Promise<object>} [opts.canUseTool]
@@ -185,6 +190,9 @@ async function startSdkSession(sessionId, opts) {
     sessionId,
     realSessionId: sessionId,
     projectPath: opts.projectPath,
+    tasks: new Map(),
+    // The last turn's suggestion, for a view opened after it arrived.
+    suggestion: '',
     inputs,
     // Ids of the prompts sent from here, to know their echoes by.
     sent: new Set(),
@@ -222,6 +230,13 @@ async function startSdkSession(sessionId, opts) {
     // Partial messages are what makes the answer appear as it is written
     // rather than in one lump when the turn ends.
     includePartialMessages: true,
+    // Stop ends the turn and leaves what runs behind it, which has a stop of its
+    // own — see stopSdkTask.
+    perTaskStopAffordance: true,
+    // Copies of files before they are edited, for rewindSdkFiles.
+    enableFileCheckpointing: true,
+    // What the user may want to say next, after a turn — see `prompt_suggestion`.
+    promptSuggestions: opts.promptSuggestions === true,
     // A prompt sent from a phone over Remote Control is only reported with
     // this on; without it the chat shows an answer to nothing. It also echoes
     // the prompts sent from here, which isOwnEcho takes back out.
@@ -245,6 +260,9 @@ async function startSdkSession(sessionId, opts) {
       // TaskUpdate) unless asked — and they are what the chat's pinned plan
       // is drawn from. See session-plan.js.
       CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
+      // Asked for by name, or the CLI goes quiet once the plan's limit is
+      // near, and gives one in ten after twenty in a row nobody took.
+      ...(opts.promptSuggestions === true ? { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: '1' } : {}),
       ...(opts.env || {}),
       PATH: deps.claudeChildPath(),
     },
@@ -271,6 +289,8 @@ async function startSdkSession(sessionId, opts) {
   // In-process MCP servers. The manager chat's toolset arrives this way rather
   // than as a spawned server: it calls straight into this process, so there is
   // no socket, no second copy of the session cache and no lifetime to manage.
+  // The SDK refuses to start with the two the same.
+  if (opts.fallbackModel && opts.fallbackModel !== opts.model) options.fallbackModel = opts.fallbackModel;
   if (mcpServers) options.mcpServers = mcpServers;
   // `systemPrompt` replaces the CLI's own preset unless it says otherwise —
   // callers pass the `{ type: 'preset', append }` shape when they mean to add.
@@ -397,6 +417,7 @@ async function startSdkSession(sessionId, opts) {
     } finally {
       entry.exited = true;
       forget(entry);
+      if (entry.tasks.size) { entry.tasks.clear(); opts.onTasks?.(entry.realSessionId, []); }
       opts.onState?.(entry.realSessionId, 'exited');
       log.info(`[sdk] session=${entry.realSessionId} ended`);
     }
@@ -477,6 +498,11 @@ function route(entry, message, opts) {
   if (message.type === 'command_lifecycle' && message.state !== 'queued') entry.queued.delete(message.command_uuid);
   if (message.type === 'user' && message.isReplay) entry.queued.delete(message.uuid);
 
+  if (message.type === 'prompt_suggestion') entry.suggestion = String(message.suggestion || '').trim();
+  else if (message.type === 'system' && message.subtype === 'init') entry.suggestion = '';
+
+  if (foldTask(entry.tasks, message)) opts.onTasks?.(entry.realSessionId, [...entry.tasks.values()]);
+
   if (isOwnEcho(entry, message)) return;
   opts.onMessage?.(entry.realSessionId, message);
 }
@@ -547,6 +573,30 @@ async function sdkControl(sessionId, fn) {
 }
 
 /** Commands with their descriptions, for the composer's menu. */
+/** What the session has running now — see session-tasks.js. */
+const sdkTasks = sessionId => [...(find(sessionId)?.tasks.values() || [])];
+
+/** What may be asked next, from the last turn; empty once another begins. */
+const sdkSuggestion = sessionId => find(sessionId)?.suggestion || '';
+
+/** Stop one background task; its end arrives as a `task_notification`. */
+const stopSdkTask = (sessionId, taskId) => sdkControl(sessionId, q => q.stopTask(taskId));
+
+/** Let the turn go on without waiting for this call, as Ctrl+B does. */
+const backgroundSdkTask = (sessionId, toolUseId) => sdkControl(sessionId, q => q.backgroundTasks(toolUseId));
+
+/**
+ * Put the files Claude edited back to how they were when a message was sent.
+ * What a shell command did to files is not undone: only edits are copied first.
+ *
+ * @param {boolean} dryRun  only say what would change
+ */
+const rewindSdkFiles = (sessionId, messageId, dryRun) =>
+  sdkControl(sessionId, q => q.rewindFiles(messageId, { dryRun: !!dryRun }));
+
+/** Connect an MCP server again, in a session that is running. */
+const reconnectSdkMcp = (sessionId, name) => sdkControl(sessionId, q => q.reconnectMcpServer(name));
+
 const listSdkCommands = (sessionId) => sdkControl(sessionId, q => q.supportedCommands());
 
 /** Available models, for the picker. */
@@ -774,6 +824,12 @@ module.exports = {
   sendSdkInput,
   queuedSdkInput,
   interruptSdkSession,
+  sdkTasks,
+  sdkSuggestion,
+  stopSdkTask,
+  backgroundSdkTask,
+  rewindSdkFiles,
+  reconnectSdkMcp,
   setSdkPermissionMode,
   stopSdkSession,
   stopAllSdkSessions,

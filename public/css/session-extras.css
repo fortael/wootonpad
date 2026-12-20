@@ -1,0 +1,63 @@
+/* The message box's suggestion and files put back to a message. */
+
+.sbx-sdk__suggest {
+  flex: none;
+  align-self: center;
+  padding: 1px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: var(--text-2xs);
+  cursor: pointer;
+}
+.sbx-sdk__suggest:hover { color: var(--text-primary); border-color: var(--border-default); }
+
+/* Only a chat that can do them offers these: the same rows are drawn in
+   transcripts that are only read. */
+.jsonl-rewind, .sbx-agent-open { display: none; }
+.sbx-sdk__body.can-act .sbx-agent-open { display: inline; margin-left: auto; }
+.sbx-sdk__body.can-act .sbx-agent-open + .jsonl-tool-live__act,
+.sbx-agentmsg__facts + .sbx-agent-open.sbx-agent-open { margin-left: 0; }
+
+.sbx-sdk__body.can-act .jsonl-user { position: relative; }
+.sbx-sdk__body.can-act .jsonl-rewind {
+  display: inline-flex;
+  position: absolute;
+  top: 50%;
+  left: -30px;
+  padding: 5px;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  opacity: 0;
+  cursor: pointer;
+}
+/* Reachable: the gap between the two belongs to the message. */
+.sbx-sdk__body.can-act .jsonl-rewind::before { content: ''; position: absolute; inset: 0 -8px 0 0; }
+.sbx-sdk__body.can-act .jsonl-user:hover > .jsonl-rewind,
+.jsonl-rewind:focus-visible { opacity: 1; }
+.jsonl-rewind:hover { background: var(--border-subtle); color: var(--text-primary); }
+
+.sbx-rewind__files {
+  max-height: 160px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: 1.7;
+  color: var(--text-secondary);
+}
+
+.sbx-instructions__preview {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

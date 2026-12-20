@@ -63,3 +63,49 @@
 .jsonl-toolgroup > .sbx-agentmsg > .sbx-agentmsg__head { padding: 5px var(--space-4); }
 .jsonl-toolgroup > .sbx-agentmsg > .sbx-agentmsg__head > .sb-icon:first-child { display: none; }
 .jsonl-toolgroup .sbx-agentmsg__label { color: var(--text-link); font-weight: var(--weight-semibold); }
+
+/* Where the conversation was compacted: a mark like .jsonl-stopped that opens
+   to what it was compacted into. */
+.jsonl-compacted__head {
+  justify-content: center;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+}
+.jsonl-compacted__head::before,
+.jsonl-compacted__head::after { content: ''; flex: 1; height: 1px; background: var(--border-subtle); }
+.jsonl-compacted__head::after { order: 1; }
+.jsonl-compacted__head:hover { background: none; color: var(--text-primary); }
+.jsonl-compacted__from::before { content: '· '; }
+.jsonl-compacted__body { margin-top: var(--space-2); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
+
+/* What a running call is at, under its row — see paintTasks. */
+.jsonl-tool-live {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-4) 5px;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+}
+.jsonl-tool-live__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--status-running);
+}
+.jsonl-tool-live__doing { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
+.jsonl-tool-live__facts { flex: none; }
+.jsonl-tool-live__act {
+  flex: none;
+  margin-left: auto;
+  padding: 1px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.jsonl-tool-live__act:hover { border-color: var(--border-default); color: var(--text-primary); }
+.jsonl-tool-live__act:disabled { opacity: 0.5; cursor: default; }

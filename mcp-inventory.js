@@ -342,6 +342,18 @@ function readMcpInventory({ configDir, userConfigPath, maxProjectServers = 200, 
   const { plugins, pluginServers } = readPlugins(configDir, enabledMap, hostPath);
   servers.push(...pluginServers);
 
+  // Connectors come from claude.ai with the account and have no entry in any
+  // file; the CLI only remembers which it has reached.
+  for (const name of userConfig.claudeAiMcpEverConnected || []) {
+    servers.push(describeServer({
+      name, config: {}, scope: 'connector', scopeLabel: 'claude.ai connector', sourcePath: '', writable: false,
+    }));
+  }
+
+  // Off for the account, whatever it is — see setServerEnabled.
+  const denied = disabledSet((settings.deniedMcpServers || []).map(d => d?.serverName).filter(Boolean));
+  for (const server of servers) server.off = denied.has(server.name);
+
   const rank = s => (s.scope === 'project' ? 2 : s.scope === 'plugin' ? 1 : 0);
   servers.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 
@@ -450,6 +462,27 @@ function removeMcpServer({ configDir, name }) {
   return { name, path: settingsPath };
 }
 
+/**
+ * Switch a server off for the whole account, or back on.
+ *
+ * The CLI's own switch (`/mcp`) is per project. `deniedMcpServers` in the
+ * account's settings is not, and holds for every kind of server: the account's
+ * own, a plugin's, a claude.ai connector.
+ */
+function setServerEnabled({ configDir, name, enabled }) {
+  const settingsPath = path.join(configDir, 'settings.json');
+  const settings = readJson(settingsPath);
+  // Not started over: what is in there and cannot be read is still the user's.
+  if (!settings && exists(settingsPath)) throw new Error('settings.json could not be read, so it was left alone.');
+  const next = settings || {};
+  const rest = (Array.isArray(next.deniedMcpServers) ? next.deniedMcpServers : []).filter(d => d?.serverName !== name);
+  const denied = enabled ? rest : [...rest, { serverName: name }];
+  if (denied.length) next.deniedMcpServers = denied;
+  else delete next.deniedMcpServers;
+  writeJsonAtomic(settingsPath, next);
+  return { name, enabled: !!enabled };
+}
+
 // The raw (unmasked) config behind one inventory id, for probing. Resolved
 // from the files again rather than trusted from the renderer: the renderer
 // never gets to name a command this process will run.
@@ -494,5 +527,6 @@ module.exports = {
   resolveServerConfig,
   addMcpServer,
   removeMcpServer,
+  setServerEnabled,
   normalizeServerDefinition,
 };

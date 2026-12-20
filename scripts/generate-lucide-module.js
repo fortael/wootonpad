@@ -40,6 +40,8 @@ const ICONS = [
   'messages-square', 'layers', 'lock',
   // TODO notes — archive and bring back
   'archive-restore',
+  // SDK chat — files put back to how they were at a message
+  'rotate-ccw',
 ];
 
 const SRC = path.join(__dirname, '..', 'node_modules', 'lucide-static', 'icons');

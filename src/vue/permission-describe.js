@@ -152,6 +152,26 @@ function describeLocally(name, it, input) {
   }
 }
 
+const PLAN_MODES = [
+  { mode: 'auto', label: 'Yes, go on in Auto', description: 'A classifier decides what needs asking' },
+  { mode: 'acceptEdits', label: 'Yes, and accept edits', description: 'Files are changed without asking' },
+  { mode: 'default', label: 'Yes, ask before each edit', description: 'Every change comes to you first' },
+];
+
+/**
+ * The answers to a finished plan: how to go on with it, the mode the session
+ * was in before first, and back to planning.
+ *
+ * @param {string} [before]  that mode
+ */
+export function planChoices(before = '') {
+  const modes = [...PLAN_MODES].sort((a, b) => Number(b.mode === before) - Number(a.mode === before));
+  return [
+    ...modes.map(({ mode, label, description }, i) => ({ id: `mode:${mode}`, label, description, tone: i ? '' : 'primary' })),
+    { id: 'deny', label: 'No, keep planning', description: 'With what to change, written above', tone: 'danger' },
+  ];
+}
+
 /**
  * The answers to a permission prompt, as a numbered list.
  *

@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  describePermission, permissionChoices, clip, MAX_LINES, MAX_CHARS,
+  describePermission, permissionChoices, planChoices, clip, MAX_LINES, MAX_CHARS,
 } = require('../src/vue/permission-describe.js');
 
 test('a write names the file and previews what goes in it', () => {
@@ -117,4 +117,9 @@ test('always-allow appears only when the CLI offered rules for it', () => {
 
 test('no request at all still yields an answerable list', () => {
   assert.equal(permissionChoices(undefined).length, 2);
+});
+
+test('a plan is answered with how to go on, the mode before it first', () => {
+  assert.deepEqual(planChoices('acceptEdits').map(c => c.id), ['mode:acceptEdits', 'mode:auto', 'mode:default', 'deny']);
+  assert.equal(planChoices()[0].tone, 'primary');
 });

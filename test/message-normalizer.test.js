@@ -132,8 +132,18 @@ test('session bookkeeping is silent, with the reason recorded', () => {
   assert.deepEqual(items, [{ kind: 'silent', reason: 'init' }]);
 });
 
-test('a compaction and a refusal each surface as a notice', () => {
-  assert.equal(normalize({ type: 'system', subtype: 'compact_boundary', session_id: 's' })[0].kind, 'notice');
+test('a goal, a retry and a refusal of permission say why', () => {
+  const text = m => normalize({ session_id: 's', ...m })[0].text;
+  assert.equal(text({ type: 'active_goal', value: { condition: 'tests pass', iterations: 1, last_reason: 'two fail' } }), 'Goal: tests pass · attempt 2 — not yet: two fail');
+  assert.equal(normalize({ type: 'active_goal', value: null })[0].kind, 'silent');
+  assert.equal(text({ type: 'system', subtype: 'api_retry', attempt: 3, max_retries: 10, retry_delay_ms: 4600, error: 'overloaded' }),
+    'Retrying the API request — attempt 3 of 10 in 5 s: the API is overloaded');
+  assert.match(text({ type: 'system', subtype: 'api_retry', attempt: 1, max_retries: 1, retry_delay_ms: 1, usage_limit: { resets_at: 1797799200 } }), /^Usage limit reached — going on at \d/);
+  assert.equal(text({ type: 'system', subtype: 'permission_denied', tool_name: 'Bash', decision_reason: 'outside the project', message: 'No' }), 'Denied: Bash — outside the project');
+});
+
+test('a compaction leaves the word to its summary, and a refusal surfaces', () => {
+  assert.equal(normalize({ type: 'system', subtype: 'compact_boundary', session_id: 's' })[0].kind, 'silent');
   const refusal = normalize({ type: 'system', subtype: 'model_refusal_no_fallback', session_id: 's' })[0];
   assert.equal(refusal.level, 'error');
 });

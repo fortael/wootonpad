@@ -86,6 +86,35 @@
             <div class="settings-field">
               <div class="settings-field-info">
                 <div class="settings-field-header">
+                  <span class="settings-label">Fallback model</span>
+                  <label v-if="isProject" class="settings-use-global">
+                    <input type="checkbox" :checked="useGlobal.fallbackModel" @change="toggleGlobal('fallbackModel', $event.target.checked)" />
+                    Use global default
+                  </label>
+                </div>
+                <div class="settings-description">Answers when the model is overloaded. Each new message tries the main one again. Chat sessions started from now on</div>
+              </div>
+              <div class="settings-field-control">
+                <select class="settings-select" v-model="form.fallbackModel" :disabled="isProject && useGlobal.fallbackModel">
+                  <option value="">None — wait and retry</option>
+                  <option v-for="m in ['opus', 'sonnet', 'haiku']" :key="m" :value="m" :disabled="m === form.model">{{ m[0].toUpperCase() + m.slice(1) }}</option>
+                </select>
+              </div>
+            </div>
+
+            <div v-if="!isProject" class="settings-field">
+              <div class="settings-field-info">
+                <span class="settings-label">Suggest the next message</span>
+                <div class="settings-description">After an answer, grey text in the message box says what you may want to ask next; Tab takes it. Uses a little of your limit. Chat sessions started from now on</div>
+              </div>
+              <div class="settings-field-control">
+                <SbSwitch v-model="form.promptSuggestions" />
+              </div>
+            </div>
+
+            <div class="settings-field">
+              <div class="settings-field-info">
+                <div class="settings-field-header">
                   <span class="settings-label">Effort</span>
                   <label v-if="isProject" class="settings-use-global">
                     <input type="checkbox" :checked="useGlobal.effort" @change="toggleGlobal('effort', $event.target.checked)" />
@@ -927,6 +956,8 @@ const apiModels = ref([]);
 
 const form = reactive({
   model: '',
+  fallbackModel: '',
+  promptSuggestions: true,
   effort: '',
   permissionMode: '',
   chrome: false,
@@ -1037,6 +1068,7 @@ const METRIC_DEFAULTS = window.UI_METRIC_DEFAULTS || {
 const useGlobal = reactive({
   permissionMode: true,
   model: true,
+  fallbackModel: true,
   effort: true,
   chrome: true,
   preLaunchCmd: true,
@@ -1066,7 +1098,7 @@ async function loadSettings() {
   const current = (await window.api.getSetting(settingsKey.value)) || {};
   const global = isProject.value ? ((await window.api.getSetting('global')) || {}) : {};
 
-  const overrideFields = ['permissionMode', 'model', 'effort', 'chrome', 'preLaunchCmd'];
+  const overrideFields = ['permissionMode', 'model', 'fallbackModel', 'effort', 'chrome', 'preLaunchCmd'];
   for (const field of overrideFields) {
     if (isProject.value) {
       useGlobal[field] = isUsingGlobal(current, field);
@@ -1081,6 +1113,7 @@ async function loadSettings() {
     form.mcpEmulation = current.mcpEmulation === true;
     form.sdkMode = current.sessionMode !== 'pty';
     form.reduceMotion = current.reduceMotion === true;
+    form.promptSuggestions = current.promptSuggestions !== false;
     form.shellProfile = current.shellProfile ?? 'auto';
     form.showAvatars = current.showAvatars !== false;
     form.unreadCounters = current.unreadCounters === true;
@@ -1117,7 +1150,7 @@ async function loadSettings() {
 }
 
 function getDefault(field) {
-  const defaults = { permissionMode: '', model: '', effort: '', chrome: false, preLaunchCmd: '' };
+  const defaults = { permissionMode: '', model: '', fallbackModel: '', effort: '', chrome: false, preLaunchCmd: '' };
   return defaults[field];
 }
 
@@ -1131,7 +1164,7 @@ async function save() {
   let settings = {};
 
   if (isProject.value) {
-    const overrideFields = ['permissionMode', 'model', 'effort', 'chrome', 'preLaunchCmd'];
+    const overrideFields = ['permissionMode', 'model', 'fallbackModel', 'effort', 'chrome', 'preLaunchCmd'];
     for (const field of overrideFields) {
       if (!useGlobal[field]) {
         settings[field] = form[field];
@@ -1143,6 +1176,8 @@ async function save() {
       ...existing,
       permissionMode: form.permissionMode || null,
       model: form.model || null,
+      fallbackModel: form.fallbackModel || null,
+      promptSuggestions: form.promptSuggestions,
       effort: form.effort || null,
               chrome: form.chrome,
       preLaunchCmd: form.preLaunchCmd,

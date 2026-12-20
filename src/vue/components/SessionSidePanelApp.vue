@@ -508,6 +508,21 @@
         <div class="sbx-sidepanel__pane">
           <WorkLinks :project-path="projectPath" />
 
+          <!-- What Claude is told about the project before anything is asked. -->
+          <template v-if="instructions.length">
+            <div class="sbx-sidepanel__seclabel">Instructions</div>
+            <div v-for="file in instructions" :key="file.scope" class="sbx-todo sbx-todo--plan" :title="file.filePath" @click="editInstructions(file)">
+              <div class="sbx-todo__head">
+                <SbIcon :name="file.scope === 'mine' ? 'lock' : 'users'" :size="12" tone="muted" />
+                <span class="sbx-todo__title">{{ file.scope === 'mine' ? 'Only for me' : 'For the project' }}</span>
+                <span v-if="file.exists" class="sbx-todo__count">{{ file.lines }} line{{ file.lines === 1 ? '' : 's' }}</span>
+                <span v-else class="sbx-sidepanel__linkbtn">+ Add</span>
+              </div>
+              <span v-if="file.preview" class="sbx-instructions__preview">{{ file.preview }}</span>
+              <span class="sbx-todo__meta">{{ file.name }} · {{ file.scope === 'mine' ? 'on this computer, not in git' : 'in the repository, for everyone' }}</span>
+            </div>
+          </template>
+
           <div class="sbx-sidepanel__seclabel">
             Notes
             <button
@@ -651,8 +666,20 @@
            in the main area — the same viewer a session's own history uses. -->
       <template v-else-if="tab === 'tasks'">
         <div class="sbx-sidepanel__pane">
-          <div v-if="!subagents.length" class="pv-empty">
-            This session has not spawned any sub-agents.
+          <!-- Commands left running: they have no transcript to open, only an
+               end to wait for or to bring about. -->
+          <div v-for="task in commands" :key="task.id" class="sbx-agent is-running">
+            <span class="sbx-agent__head">
+              <span class="sbx-agent__dot is-running"></span>
+              <span class="sbx-agent__type">{{ task.background ? 'background command' : 'command' }}</span>
+              <span class="sbx-sidepanel__spacer"></span>
+              <button v-if="task.background" type="button" class="jsonl-tool-live__act" @click="stopTask(task.id, $event)">Stop</button>
+            </span>
+            <span class="sbx-agent__desc">{{ task.title }}</span>
+          </div>
+
+          <div v-if="!subagents.length && !commands.length" class="pv-empty">
+            Nothing runs in the background, and this session has not spawned any sub-agents.
           </div>
 
           <button
@@ -672,11 +699,21 @@
                 :class="{ 'is-stopped': agent.stopped }"
                 :data-tooltip="agent.stopped ? 'Stopped with its session before it finished' : null"
               >{{ agent.running ? 'running' : agent.stopped ? 'stopped' : 'finished' }}</span>
+              <!-- Inside the card, which is a button itself. -->
+              <span
+                v-if="liveAgents.get(agent.agentId)?.background"
+                class="jsonl-tool-live__act"
+                role="button"
+                tabindex="0"
+                @click.stop="stopTask(agent.agentId, $event)"
+                @keydown.enter.stop.prevent="stopTask(agent.agentId, $event)"
+              >Stop</span>
             </span>
             <span class="sbx-agent__desc">{{ agent.description || agent.agentId }}</span>
             <!-- What it last wrote, re-read on every line it writes (see the
                  watch below) — this is the part that moves. -->
-            <span v-if="agent.lastText" class="sbx-agent__last" :class="{ 'is-live': agent.running }">{{ agent.lastText }}</span>
+            <span v-if="liveAgents.get(agent.agentId)?.doing" class="sbx-agent__last is-live">{{ liveAgents.get(agent.agentId).doing }}</span>
+            <span v-else-if="agent.lastText" class="sbx-agent__last" :class="{ 'is-live': agent.running }">{{ agent.lastText }}</span>
             <span class="sbx-agent__meta">
               <span v-if="agent.tokens" class="sbx-agent__tokens" :title="tokenTitle(agent)">
                 {{ formatTokens(agent.tokens) }} tokens
@@ -1356,6 +1393,7 @@ const visiblePlans = computed(() => ((allPlans.value || isChat.value)
   : plans.value.filter(p => (p.projects || []).includes(projectPath.value))));
 
 async function loadDocs() {
+  loadInstructions();
   const [noteList, planList] = await Promise.all([
     window.api.getNotes().catch(() => []),
     window.api.getPlans().catch(() => []),
@@ -1474,6 +1512,23 @@ function editNote(note) {
   return openDoc('note', note, () => window.api.readNote(note.filename));
 }
 
+/** The project's CLAUDE.md files — project-instructions.js. */
+const instructions = ref([]);
+
+async function loadInstructions() {
+  const p = projectPath.value;
+  const list = p && props.scope !== 'chat' ? await window.api.projectInstructions(p).catch(() => []) : [];
+  if (projectPath.value === p) instructions.value = list || [];
+}
+
+watch(projectPath, () => { if (tab.value === 'todos') loadInstructions(); });
+
+function editInstructions(file) {
+  const project = projectPath.value;
+  return openDoc('instructions', { filename: file.name, title: file.name, scope: file.scope, project },
+    () => window.api.readProjectInstructions(project, file.scope));
+}
+
 function editPlan(plan) {
   return openDoc('plan', plan, () => window.api.readPlan(plan.filename));
 }
@@ -1488,7 +1543,9 @@ async function saveDoc() {
   try {
     const res = doc.kind === 'note'
       ? await window.api.saveNote(doc.filePath, content)
-      : await window.api.savePlan(doc.filePath, content);
+      : doc.kind === 'instructions'
+        ? await window.api.saveProjectInstructions(doc.source.project, doc.source.scope, content)
+        : await window.api.savePlan(doc.filePath, content);
     if (!res?.ok) {
       docError.value = res?.error || 'Could not save.';
       return;
@@ -1524,7 +1581,8 @@ async function expandDoc() {
   if (docDirty.value) return;   // the save failed; docError says why
   destroyDocView();
   editingDoc.value = null;
-  if (doc.kind === 'note') window.openNote?.(doc.source);
+  if (doc.kind === 'instructions') window.__sb?.openProjectFile?.(doc.source.project, doc.filename);
+  else if (doc.kind === 'note') window.openNote?.(doc.source);
   else window.openPlan?.(doc.source);
 }
 
@@ -1613,6 +1671,31 @@ const SUBAGENT_POLL_MS = 5000;
 const SUBAGENT_IDLE_POLL_MS = 20000;
 const subagents = ref([]);
 let subagentTimer = null;
+
+/** What runs at this moment, told by the session itself — session-tasks.js. */
+const running = ref([]);
+const commands = computed(() => running.value.filter(t => t.kind !== 'agent'));
+const liveAgents = computed(() => new Map(running.value.filter(t => t.kind === 'agent').map(t => [t.id, t])));
+
+const offTasks = window.api.onSdkTasksChanged?.((id, list) => {
+  if (id !== sessionId.value) return;
+  // One that has gone from here has written its end to its transcript.
+  const ended = list.length < running.value.length;
+  running.value = list;
+  if (ended && tab.value === 'tasks') loadSubagents();
+});
+onBeforeUnmount(() => offTasks?.());
+
+watch(sessionId, async (id) => {
+  running.value = [];
+  const list = id ? await window.api.sdkTasks(id).catch(() => []) : [];
+  if (sessionId.value === id) running.value = list || [];
+}, { immediate: true });
+
+function stopTask(id, event) {
+  event.currentTarget.disabled = true;
+  window.api.sdkStopTask(sessionId.value, id);
+}
 
 async function loadSubagents() {
   const id = sessionId.value;

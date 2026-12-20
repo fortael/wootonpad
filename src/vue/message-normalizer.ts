@@ -194,6 +194,14 @@ const UNDECLARED_NOTICES: Record<string, string> = {
  */
 const UNDECLARED_SILENT_TYPES = new Set(['command_lifecycle']);
 
+/** `/goal`: what Claude keeps at until it holds. Declared by the SDK, left out of SDKMessage. */
+function normalizeGoal(message: { value?: unknown }): ViewItem[] {
+  const goal = message.value as { condition?: string; iterations?: number; last_reason?: string } | null;
+  if (!goal?.condition) return silent('active_goal');
+  const tries = goal.iterations ? ` · attempt ${goal.iterations + 1}` : '';
+  return notice('info', `Goal: ${goal.condition}${tries}${goal.last_reason ? ` — not yet: ${goal.last_reason}` : ''}`);
+}
+
 function normalizeUndeclared(message: { subtype?: unknown; error?: unknown; content?: unknown; level?: unknown }): ViewItem[] {
   if (typeof message.subtype !== 'string') return unknown(message);
   if (UNDECLARED_SILENT.has(message.subtype)) return silent(`undeclared:${message.subtype}`);
@@ -220,6 +228,16 @@ function normalizeUndeclared(message: { subtype?: unknown; error?: unknown; cont
 
   return unknown(message);
 }
+
+/** Why a request is tried again, in words. */
+const RETRY_REASONS: Record<string, string> = {
+  overloaded: 'the API is overloaded',
+  rate_limit: 'too many requests',
+  server_error: 'the API failed',
+  authentication_failed: 'signing in failed',
+};
+
+const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 type SystemMessage = Extract<SDKMessage, { type: 'system' }>;
 
@@ -249,11 +267,17 @@ function normalizeSystem(message: SystemMessage): ViewItem[] {
     case 'task_notification':
       return [{ kind: 'task_end', message }];
 
+    // The summary that follows is drawn with what this says — see noteCompact.
     case 'compact_boundary':
-      return notice('info', 'Context compacted');
+      return silent('compact_boundary');
 
-    case 'api_retry':
-      return notice('warn', 'Retrying the API request');
+    case 'api_retry': {
+      const resets = message.usage_limit?.resets_at;
+      if (resets) return notice('warn', `Usage limit reached — going on at ${clock(resets * 1000)}`);
+      const why = message.no_response ? 'no answer' : RETRY_REASONS[message.error] || (message.error_status ? `error ${message.error_status}` : '');
+      return notice('warn', `Retrying the API request — attempt ${message.attempt} of ${message.max_retries}`
+        + ` in ${Math.max(1, Math.round(message.retry_delay_ms / 1000))} s${why ? `: ${why}` : ''}`);
+    }
 
     case 'model_refusal_fallback':
       return notice('warn', 'The model declined; continued on the fallback model');
@@ -262,7 +286,8 @@ function normalizeSystem(message: SystemMessage): ViewItem[] {
       return notice('error', 'The model declined and no fallback was configured');
 
     case 'permission_denied':
-      return notice('warn', 'Permission denied for a tool call');
+      return notice('warn', [`Denied: ${message.tool_name || 'a tool call'}`, message.decision_reason || message.message]
+        .filter(Boolean).join(' — '));
 
     case 'mirror_error':
       return notice('error', 'Transcript mirror failed');
@@ -288,7 +313,8 @@ function normalizeSystem(message: SystemMessage): ViewItem[] {
         : 'The disk is full: changes to the Claude settings were not saved');
 
     case 'plugin_install':
-      return notice('info', 'Plugin installed');
+      if (message.status === 'failed') return notice('error', `Plugin ${message.name || ''} did not install: ${message.error || 'unknown error'}`);
+      return message.status === 'installed' ? notice('info', `Plugin ${message.name || ''} installed`) : silent('plugin_install');
 
     case 'local_command_output':
       return message.content.trim()
@@ -450,6 +476,7 @@ export function normalize(message: SDKMessage): ViewItem[] {
       const _exhaustive: never = message;
       void _exhaustive;
       const { type } = message as { type?: unknown };
+      if (type === 'active_goal') return normalizeGoal(message as { value?: unknown });
       if (typeof type === 'string' && UNDECLARED_SILENT_TYPES.has(type)) return silent(`undeclared:${type}`);
       return unknown(message);
     }

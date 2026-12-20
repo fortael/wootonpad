@@ -2,7 +2,7 @@
   <div
     ref="rootRef"
     class="sbx-req"
-    :class="[`sbx-req--${mode}`, { 'is-wide': mode === 'ask' || mode === 'wooton', 'is-danger': mode === 'wooton' && wooton.kind === 'danger' }]"
+    :class="[`sbx-req--${mode}`, { 'is-wide': mode === 'ask' || mode === 'wooton' || mode === 'plan', 'is-danger': mode === 'wooton' && wooton.kind === 'danger' }]"
     tabindex="-1"
     role="dialog"
     aria-modal="true"
@@ -166,6 +166,22 @@
       </div>
     </template>
 
+    <!-- ── A finished plan ─────────────────────────────────────── -->
+    <!-- The whole of it, as the document it is: this is the one thing in the
+         session that is read before it is answered. -->
+    <template v-if="mode === 'plan'">
+      <!-- eslint-disable-next-line vue/no-v-html -->
+      <div class="sbx-req__plan jsonl-text" v-html="planHtml"></div>
+      <textarea
+        ref="textRef"
+        v-model="planNote"
+        class="sbx-req__text"
+        rows="1"
+        placeholder="What to change in the plan…"
+        @input="growText"
+      ></textarea>
+    </template>
+
     <!-- ── MCP elicitation ─────────────────────────────────────── -->
     <template v-if="mode === 'elicit'">
       <p class="sbx-req__desc">{{ request.message }}</p>
@@ -259,7 +275,8 @@
 <script setup>
 import { ref, computed, watch, onMounted, nextTick } from 'vue';
 import SbIcon from './SbIcon.vue';
-import { describePermission, permissionChoices } from '../permission-describe.js';
+import { describePermission, permissionChoices, planChoices } from '../permission-describe.js';
+import { renderJsonlText } from '../message-render.js';
 import { describeWootonPermission } from '../wooton-permission.js';
 import { isWootonTool } from '../wooton-tools.js';
 import ProjectAvatar from './ProjectAvatar.vue';
@@ -298,6 +315,7 @@ const mode = computed(() => {
     return props.request.dialogKind === REFUSAL_FALLBACK ? 'dialog' : 'unknown';
   }
   if (props.request.toolName === 'AskUserQuestion' && questions.value.length) return 'ask';
+  if (props.request.toolName === 'ExitPlanMode' && props.request.input?.plan) return 'plan';
   // Buddy's own tools are known down to every field, so they are asked about
   // as questions rather than as a sentence over raw JSON.
   if (isWootonTool(props.request.toolName)) return 'wooton';
@@ -320,7 +338,11 @@ function sessionLabel(id) {
 function openProject(p) { window.__sb?.openProjectByPath?.(p); }
 function openSession(id) { window.__sb?.openSessionById?.(id); }
 
+const planHtml = computed(() => (mode.value === 'plan' ? renderJsonlText(String(props.request.input.plan)) : ''));
+const planNote = ref('');
+
 const headIcon = computed(() => {
+  if (mode.value === 'plan') return 'list-todo';
   if (mode.value === 'ask') return 'message-square';
   if (mode.value === 'wooton') return wooton.value.icon || 'bot';
   return 'triangle-alert';
@@ -445,6 +467,7 @@ const choices = computed(() => {
     ];
   }
   if (mode.value === 'wooton') return wooton.value.choices;
+  if (mode.value === 'plan') return planChoices(props.request.modeBeforePlan);
   return permissionChoices(props.request);
 });
 
@@ -465,6 +488,7 @@ const heading = computed(() => {
     return `${modelName(dialog.value.originalModel)} declined this turn.`;
   }
   if (mode.value === 'wooton') return wooton.value.question;
+  if (mode.value === 'plan') return 'The plan is ready. Go ahead with it?';
   return described.value.question;
 });
 
@@ -510,10 +534,18 @@ function settle(id) {
     return;
   }
   if (id === 'deny') {
-    emit('respond', { behavior: 'deny', message: 'You declined this.' });
+    const note = planNote.value.trim();
+    emit('respond', {
+      behavior: 'deny',
+      message: mode.value !== 'plan' ? 'You declined this.'
+        : note ? `Keep planning. What to change: ${note}` : 'Not this plan. Ask what to change before planning on.',
+    });
     return;
   }
   const decision = { behavior: 'allow' };
+  if (id.startsWith('mode:')) {
+    decision.updatedPermissions = [{ type: 'setMode', mode: id.slice(5), destination: 'session' }];
+  }
   // The CLI's own suggestion list, handed straight back: the rules it would
   // have written itself, so the next session behaves the same.
   if (id === 'always' && props.request.suggestions?.length) {
@@ -557,6 +589,12 @@ function onKey(event) {
     // except for something that cannot be undone, which takes a deliberate
     // digit or click rather than a key pressed on the way somewhere else.
     if (event.key === 'Enter' && !typing(event) && mode.value === 'wooton' && wooton.value.kind === 'danger') {
+      return;
+    }
+    // Written what to change: that is the answer, and Enter sends it.
+    if (event.key === 'Enter' && !event.shiftKey && mode.value === 'plan' && typing(event)) {
+      event.preventDefault();
+      if (planNote.value.trim()) settle('deny');
       return;
     }
     if (event.key === 'Enter' && !typing(event)) {

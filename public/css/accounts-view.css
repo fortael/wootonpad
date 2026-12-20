@@ -704,3 +704,7 @@
 .acct-login__spin { animation: acct-spin 1.2s linear infinite; }
 
 .acct-login__link { color: var(--text-link); }
+
+/* Switched off for the account: still listed, to be switched back on. */
+.acct-mcp.is-off .acct-mcp__name,
+.acct-mcp.is-off .acct-mcp__target { opacity: 0.5; }

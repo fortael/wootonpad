@@ -319,3 +319,27 @@ test('a prompt is queued until the CLI takes it up, and a stopped session says i
   s.end();
   assert.equal(s.sdkSession.sendSdkInput('queue-1', 'three').gone, true);
 });
+
+test('a suggestion is kept for a view opened later, until the next turn', async () => {
+  const s = await fakeSession('suggest-1');
+  const kept = () => s.sdkSession.sdkSuggestion('suggest-1');
+  await s.emit({ type: 'prompt_suggestion', suggestion: ' run the tests ' });
+  assert.equal(kept(), 'run the tests');
+  await s.emit({ type: 'system', subtype: 'init', session_id: 'suggest-1' });
+  assert.equal(kept(), '');
+  s.end();
+});
+
+test('a fallback model is passed on unless it is the model itself', async () => {
+  const sdkSession = require('../sdk-session');
+  const seen = [];
+  sdkSession.configure({ loadSdk: async () => ({ query: ({ options }) => { seen.push(options); return createInputQueue(); } }) });
+  for (const [id, model] of [['fb-1', 'opus'], ['fb-2', 'sonnet']]) {
+    await sdkSession.startSdkSession(id, { projectPath: '/tmp', isNew: true, onMessage: () => {}, model, fallbackModel: 'sonnet', promptSuggestions: true });
+    sdkSession.stopSdkSession(id);
+  }
+  assert.deepEqual(seen.map(o => o.fallbackModel), ['sonnet', undefined]);
+  assert.equal(seen[0].env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, '1');
+  assert.ok(seen[0].promptSuggestions && seen[0].enableFileCheckpointing);
+  sdkSession.configure({ loadSdk: null });
+});

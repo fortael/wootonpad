@@ -57,6 +57,7 @@ const sessionHandover = require('./session-handover');
 const { createWorktrees } = require('./worktrees');
 const workLinks = require('./work-links');
 const { turnMark } = require('./turn-changes');
+const { createProjectInstructions } = require('./project-instructions');
 const { createDesktopArchive, desktopSessionsDir } = require('./desktop-archive');
 const chatAgent = require('./chat-agent');
 const { toolPolicy, sdkToolRules } = require('./tool-policy');
@@ -939,6 +940,9 @@ function startSdkSessionFor(sessionId, projectPath, isNew, sessionOptions) {
       ? 'bypassPermissions'
       : (sessionOptions?.permissionMode || undefined),
     model: sessionOptions?.model || undefined,
+    fallbackModel: effectiveSettingsFor(projectPath).fallbackModel || undefined,
+    // Buddy has questions of its own under the field.
+    promptSuggestions: !sessionOptions?.systemPrompt && effectiveSettingsFor(projectPath).promptSuggestions !== false,
     // Not a query() option: effort rides the session-scoped flag layer, so
     // sdk-session.js applies it once the session is answering.
     effort: sessionOptions?.effort || undefined,
@@ -1026,6 +1030,10 @@ function startSdkSessionFor(sessionId, projectPath, isNew, sessionOptions) {
         // Whose limits a `rate_limit_event` is about depends on the account.
         mainWindow.webContents.send('sdk-message', id, message, account.id);
       }
+    },
+
+    onTasks: (id, tasks) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('sdk-tasks-changed', id, tasks);
     },
 
     onStderr: (id, data) => log.debug(`[sdk] session=${id} stderr: ${String(data).trim().slice(0, 300)}`),
@@ -5017,6 +5025,24 @@ ipcMain.handle('check-account-mcp', async (_event, accountId, id) => {
   }
 });
 
+ipcMain.handle('set-account-mcp-enabled', (_event, accountId, name, enabled) => {
+  const account = findAccount(accountId);
+  if (!account) return { ok: false, error: 'unknown account' };
+  try {
+    return { ok: true, ...mcpInventory.setServerEnabled({ configDir: account.configDir, name: String(name), enabled }) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+// A server is connected by each session for itself, so connecting again is
+// asked of the account's running ones.
+ipcMain.handle('reconnect-account-mcp', async (_event, accountId, name) => {
+  const ids = sdkSession.activeSdkSessions().filter(id => sessionAccount(id)?.id === accountId);
+  const results = await Promise.all(ids.map(id => sdkSession.reconnectSdkMcp(id, String(name))));
+  return { sessions: ids.length, connected: results.filter(r => r.ok).length, error: results.find(r => !r.ok)?.error || '' };
+});
+
 ipcMain.handle('add-account-mcp', (_event, accountId, definition) => {
   const account = findAccount(accountId);
   if (!account) return { ok: false, error: 'unknown account' };
@@ -5252,6 +5278,10 @@ const SETTING_DEFAULTS = {
   // app did before these existed.
   model: null,
   effort: null,
+  // What a session goes on with when its model is overloaded.
+  fallbackModel: null,
+  // Grey text in an empty message box: what one may want to say next.
+  promptSuggestions: true,
   dangerouslySkipPermissions: false,
   chrome: false,
   preLaunchCmd: '',
@@ -6248,6 +6278,19 @@ ipcMain.handle('sdk-queued-prompts', (_event, sessionId) => sdkSession.queuedSdk
 
 // --- IPC: sdk-interrupt ---
 // The Escape key of an SDK session: stops the turn, keeps the session.
+// --- IPC: what a session has running --- session-tasks.js
+ipcMain.handle('sdk-tasks', (_event, sessionId) => sdkSession.sdkTasks(sessionId));
+ipcMain.handle('sdk-suggestion', (_event, sessionId) => sdkSession.sdkSuggestion(sessionId));
+ipcMain.handle('sdk-stop-task', (_event, sessionId, taskId) => sdkSession.stopSdkTask(sessionId, taskId));
+ipcMain.handle('sdk-background-task', (_event, sessionId, toolUseId) => sdkSession.backgroundSdkTask(sessionId, toolUseId));
+
+// --- IPC: files back to how they were at a message ---
+ipcMain.handle('sdk-rewind-files', async (_event, sessionId, messageId, dryRun) => {
+  const res = await sdkSession.rewindSdkFiles(sessionId, messageId, dryRun);
+  if (res.ok && !dryRun) for (const p of sessionProjectPaths(sessionId)) refreshProjectGit(p).catch(() => {});
+  return res;
+});
+
 ipcMain.handle('sdk-interrupt', async (_event, sessionId) => {
   return sdkSession.interruptSdkSession(sessionId);
 });
@@ -6523,6 +6566,23 @@ async function startProjectsWatchers() {
     if (isCachePopulated(id) && isSearchIndexPopulated()) await catchUp(id);
   }
 }
+
+// --- IPC: the project's CLAUDE.md files --- project-instructions.js
+const projectInstructions = createProjectInstructions({ fs, hostPath, join: projectJoin, git: projectGit });
+
+ipcMain.handle('project-instructions', (_event, projectPath) => {
+  try { return projectInstructions.list(projectPath); } catch { return []; }
+});
+ipcMain.handle('read-project-instructions', (_event, projectPath, scope) => {
+  try { return { ok: true, ...projectInstructions.locate(projectPath, scope) }; } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('save-project-instructions', (_event, projectPath, scope, content) => {
+  try {
+    const filePath = projectInstructions.save(projectPath, scope, content);
+    refreshProjectGit(projectPath).catch(() => {});
+    return { ok: true, filePath };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
 
 const desktopArchive = createDesktopArchive({
   fs,

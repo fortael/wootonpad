@@ -31,7 +31,7 @@
       ></button>
     </div>
 
-    <div ref="bodyRef" class="sbx-sdk__body"></div>
+    <div ref="bodyRef" class="sbx-sdk__body can-act"></div>
     <div v-if="loadingHistory" class="sbx-sdk__loading">Loading history…</div>
 
     <div v-if="unknownCount" class="sbx-sdk__drift">
@@ -72,6 +72,14 @@
       :key="request.requestId"
       :request="request"
       @respond="respond"
+    />
+    <RewindDialog
+      v-else-if="rewind"
+      :plan="rewind.plan"
+      :project-path="subject?.projectPath || ''"
+      :working="rewind.working"
+      @confirm="confirmRewind"
+      @close="rewind = null"
     />
 
       <!-- The session's own commands, not a list this build shipped with.
@@ -144,11 +152,18 @@
           v-model="draft"
           class="sbx-sdk__input"
           rows="1"
-          :placeholder="busy ? 'Claude is working — your message will go next' : 'Message Claude…'"
+          :placeholder="busy ? 'Claude is working — your message will go next' : suggestion || 'Message Claude…'"
           @keydown="onKey"
           @input="autoGrow"
           @paste="onPaste"
         ></textarea>
+        <button
+          v-if="suggestion && !draft && !busy"
+          type="button"
+          class="sbx-sdk__suggest"
+          data-tooltip="Put this into the message box"
+          @click="takeSuggestion"
+        >Tab</button>
         <!-- Enter sends; nothing else needs saying. The glyph is an
              affordance, not an instruction, and it is the only thing in the
              corner so Interrupt reads as the exception it is. -->
@@ -271,6 +286,7 @@ import UsageRing from './UsageRing.vue';
 import ContextBreakdown from './ContextBreakdown.vue';
 import { placePopover } from '../context-breakdown.js';
 import RequestDialog from './RequestDialog.vue';
+import RewindDialog from './RewindDialog.vue';
 import ProjectAvatar from './ProjectAvatar.vue';
 import { normalize } from '../message-normalizer.ts';
 import { modelLabels, defaultModelValue } from '../model-name.js';
@@ -281,7 +297,7 @@ import {
   applyToolResult, collapseToolBlock, refreshDayMarkers, refreshStamps, dayKey,
   adoptOrphanResults,
   mergeSlashOutput, renderUserPrompt,
-  noteLaunchedAgent,
+  noteLaunchedAgent, noteCompact, paintTasks, markRewindable,
 } from '../message-render.js';
 import {
   paintRecords, paintStep, settleRows, placePlanCards, scrollToEnd, BOTTOM,
@@ -1015,8 +1031,16 @@ function settleTool(id, data) {
 function handle(message) {
   if (message?.type === 'system' && message.subtype === 'init') {
     init.value = message;
+    suggestion.value = '';   // the last turn's, and this is another
     if (message.model) liveModel.value = message.model;
   }
+  // The mode can change without the picker: a plan approved, a rule accepted.
+  if (message?.subtype === 'status' && isKnownMode(message.permissionMode) && !props.lockPermissionMode) {
+    permissionMode.value = message.permissionMode;
+  }
+  if (message?.subtype === 'status') activity.value = message.status === 'compacting' ? 'Compacting the conversation' : activity.value;
+  if (message?.subtype === 'compact_boundary') noteCompact(message);
+  if (message?.type === 'prompt_suggestion' && !isManagerChat.value) suggestion.value = String(message.suggestion || '').trim();
   // Nothing below this writes anywhere but the transcript, and building the
   // nodes is the expensive half — so a view with no transcript to write into
   // stops here rather than after the work is already done.
@@ -1099,6 +1123,7 @@ function handle(message) {
     toolNodes.set(node.dataset.toolUseId, node);
   }
   append(frag);
+  if (runningTasks.length) paintTasks(bodyRef.value, runningTasks, findToolNode);
 }
 
 // ── Input ─────────────────────────────────────────────────────────
@@ -1218,6 +1243,15 @@ function sendQueuedPrompt() {
   send();
 }
 
+/** What the CLI thinks may be asked next; gone with the next turn. */
+const suggestion = ref('');
+
+function takeSuggestion() {
+  draft.value = suggestion.value;
+  suggestion.value = '';
+  nextTick(() => { autoGrow(); inputRef.value?.focus(); });
+}
+
 async function send() {
   const list = attachments.value;
   const text = promptText(draft.value, list);
@@ -1241,6 +1275,9 @@ async function send() {
   const echo = echoFragment(text, list, Date.now());
   // Behind a running turn it waits, and says so until the CLI takes it up.
   if (busy.value) markQueued(echo.querySelector('.jsonl-user'), uuid);
+  const bubble = echo.querySelector('.jsonl-user');
+  if (bubble) markRewindable(bubble, uuid);
+  suggestion.value = '';
   append(echo);
   // What the last turn finished stays with it, above the new prompt.
   placePlans();
@@ -1506,6 +1543,12 @@ function onKey(event) {
       return;
     }
   }
+  // Taken into the box, not sent: it is a guess.
+  if (suggestion.value && !draft.value && !busy.value && !event.shiftKey && (event.key === 'Tab' || event.key === 'ArrowRight')) {
+    event.preventDefault();
+    takeSuggestion();
+    return;
+  }
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault();
     send();
@@ -1534,6 +1577,10 @@ function respond(decision) {
 }
 
 // ── Session controls ──────────────────────────────────────────────
+
+/** The mode the session was in before Plan; '' when it has not been seen. */
+let modeBeforePlan = '';
+watch(permissionMode, (now, before) => { if (now === 'plan' && before !== 'plan') modeBeforePlan = before; });
 
 async function onPermissionMode(event) {
   // The select is disabled while busy; this is the same rule for anything
@@ -2046,7 +2093,56 @@ function resolveMention(value) {
   return `${projectPath.replace(/\/$/, '')}/${value}`;
 }
 
+// ── Files back to a message ───────────────────────────────────────
+
+/** The question on screen: `{ uuid, plan, working }`, or null. */
+const rewind = ref(null);
+
+async function askRewind(uuid) {
+  if (busy.value) {
+    rewind.value = { uuid, plan: { error: 'Claude is working. Wait for the turn to finish, or stop it.' } };
+    return;
+  }
+  const res = await window.api.sdkRewindFiles(sessionId.value, uuid, true);
+  const plan = res?.ok ? res.value : { error: res?.error || 'The session did not answer.' };
+  rewind.value = { uuid, plan: plan.canRewind === false && !plan.error ? { error: 'There are no copies of the files from that moment.' } : plan };
+}
+
+async function confirmRewind() {
+  const { uuid, plan } = rewind.value;
+  rewind.value = { uuid, plan, working: true };
+  const res = await window.api.sdkRewindFiles(sessionId.value, uuid, false);
+  const failed = !res?.ok || res.value?.canRewind === false ? (res?.value?.error || res?.error || 'The files were not put back.') : '';
+  rewind.value = failed ? { uuid, plan: { error: failed } } : null;
+  if (failed) return;
+  const left = res.value.skippedLinks || 0;
+  append(renderViewItems([{
+    kind: 'notice', level: left ? 'warn' : 'info',
+    text: `Put ${plan.filesChanged.length} file${plan.filesChanged.length === 1 ? '' : 's'} back`
+      + (left ? `, left ${left} as ${left === 1 ? 'it is' : 'they are'}` : ''),
+  }], null, { at: Date.now() }));
+}
+
+async function openAgent(id) {
+  const list = await window.api.getSessionSubagents(sessionId.value).catch(() => []);
+  const agent = (list || []).find(a => a.agentId === id);
+  if (agent) window.openSubagentTranscript?.(sessionId.value, agent);
+  else setSidePanelTab('tasks', isManagerChat.value ? 'chat' : 'session');
+}
+
 function onBodyClick(event) {
+  const back = event.target?.closest?.('.jsonl-rewind');
+  if (back) { askRewind(back.dataset.rewind); return; }
+  const agentLink = event.target?.closest?.('.sbx-agent-open');
+  if (agentLink) { openAgent(agentLink.dataset.openAgent); return; }
+  const act = event.target?.closest?.('.jsonl-tool-live__act');
+  if (act) {
+    act.disabled = true;
+    const { stopTask, backgroundCall } = act.dataset;
+    if (stopTask) window.api.sdkStopTask(sessionId.value, stopTask);
+    else window.api.sdkBackgroundTask(sessionId.value, backgroundCall);
+    return;
+  }
   const chip = event.target?.closest?.('.jsonl-mention');
   if (!chip) return;
   event.preventDefault();
@@ -2247,17 +2343,12 @@ function makeCompactMarker(compact) {
 
   const label = document.createElement('div');
   label.className = 'sbx-compact__label';
-  label.textContent = compact.trigger === 'auto'
-    ? 'Context automatically compacted'
-    : 'Conversation compacted';
+  label.textContent = 'Earlier messages';
 
   const meta = document.createElement('div');
   meta.className = 'sbx-compact__meta';
   const when = compactWhen(compact.timestamp);
-  const tokens = compact.preTokens
-    ? `${shortTokens(compact.preTokens)} → ${shortTokens(compact.postTokens)} tokens`
-    : '';
-  meta.textContent = [when, tokens].filter(Boolean).join(' · ');
+  meta.textContent = `From before the session was ${compact.trigger === 'auto' ? 'automatically ' : ''}compacted${when ? ` · ${when}` : ''}`;
 
   const button = document.createElement('button');
   button.type = 'button';
@@ -2338,6 +2429,28 @@ function armAutoPage() {
   maybePageUp();
 }
 
+/** What the session runs now, under the rows that started it. */
+let runningTasks = [];
+function showTasks(list) {
+  runningTasks = list || [];
+  if (bodyRef.value) paintTasks(bodyRef.value, runningTasks, findToolNode);
+  stickBottom();
+}
+
+async function loadTasks() {
+  const id = sessionId.value;
+  const list = await window.api.sdkTasks(id).catch(() => []);
+  if (sessionId.value === id) showTasks(list);
+}
+
+/** A suggestion that came while another session was on screen. */
+async function loadSuggestion() {
+  const id = sessionId.value;
+  if (!id || isManagerChat.value) return;
+  const text = await window.api.sdkSuggestion(id).catch(() => '');
+  if (text && sessionId.value === id && !busy.value) suggestion.value = text;
+}
+
 /** One page of the file as rows. */
 const renderWindow = entries => paintRecords(entries, { toolNames, planCallIds });
 
@@ -2373,6 +2486,7 @@ async function loadHistory() {
 
     const body = bodyRef.value;
     if (!body) return;
+    noteCompact(result.compact);
     const frag = renderWindow(result.entries);
     // The plan can be read first, and it goes under what it is the plan for.
     if (frag.childNodes.length) body.insertBefore(frag, tail());
@@ -2528,6 +2642,7 @@ async function loadEarlier(before) {
       paintedRuns.value = [{ from: result.from, to: result.to }, ...paintedRuns.value];
     }
 
+    noteCompact(result.compact);
     const frag = renderWindow(result.entries);
 
     // What the reader is looking at: the first entry that was already here,
@@ -2694,12 +2809,17 @@ onMounted(() => {
       busy.value = false;
     }),
 
+    window.api.onSdkTasksChanged((id, list) => {
+      if (id === sessionId.value) showTasks(list);
+    }),
+
     // markRaw, because the request is read and never edited — and because the
     // answer carries the tool input straight back over IPC. A reactive proxy
     // cannot be structured-cloned, so making it reactive would break the reply.
     window.api.onSdkPermissionRequest((id, incoming) => {
       if (id !== sessionId.value) return;
-      request.value = markRaw(incoming);
+      // Where an approved plan goes back to, for the dialog to offer first.
+      request.value = markRaw({ ...incoming, modeBeforePlan });
     }),
     window.api.onSdkElicitationRequest?.((id, incoming) => {
       if (id !== sessionId.value) return;
@@ -2741,7 +2861,7 @@ onMounted(() => {
   // session dialog asks for one. Sent through send() once the (empty) history
   // is on screen, so it is echoed and tracked like one typed here.
   // After the history, so the working row lands under it rather than above.
-  Promise.resolve(loadHistory()).then(loadQueued).then(sendQueuedPrompt).then(seedBusyFromTracker);
+  Promise.resolve(loadHistory()).then(() => { loadTasks(); }).then(loadQueued).then(sendQueuedPrompt).then(seedBusyFromTracker).then(loadSuggestion);
   loadLandmarks();
   loadPlan();
   loadChanges();

@@ -223,19 +223,34 @@
           </p>
 
           <div v-if="accountServers.length" class="acct-mcp-list">
-            <div v-for="s in accountServers" :key="s.id" class="acct-mcp">
+            <div v-for="s in accountServers" :key="s.id" class="acct-mcp" :class="{ 'is-off': s.off }">
               <div class="acct-mcp__head">
                 <span class="acct-mcp__name">{{ s.name }}</span>
-                <span class="acct-chip">{{ s.transport }}</span>
+                <span v-if="s.scope !== 'connector'" class="acct-chip">{{ s.transport }}</span>
                 <span class="acct-chip">{{ s.scopeLabel }}</span>
                 <span v-if="s.disabled" class="acct-chip acct-chip--warn">disabled</span>
                 <span class="acct-viewer__spacer"></span>
                 <span v-if="statuses[s.id]" class="acct-chip" :class="statusChip(statuses[s.id])">
                   {{ MCP_LABELS[statuses[s.id].state] || statuses[s.id].state }}
                 </span>
-                <button class="acct-btn" :disabled="!!checking_[s.id]" @click="checkServer(s)">
-                  {{ checking_[s.id] ? 'Checking…' : 'Check' }}
-                </button>
+                <template v-if="!s.off">
+                  <!-- A connector is reached through claude.ai: there is nothing here to call. -->
+                  <button v-if="s.scope !== 'connector'" class="acct-btn" :disabled="!!checking_[s.id]" @click="checkServer(s)">
+                    {{ checking_[s.id] ? 'Checking…' : 'Check' }}
+                  </button>
+                  <button
+                    class="acct-btn"
+                    :disabled="!!reconnecting[s.id]"
+                    data-tooltip="Connect it again in this account's running sessions"
+                    @click="reconnectServer(s)"
+                  >{{ reconnecting[s.id] ? 'Connecting…' : 'Reconnect' }}</button>
+                </template>
+                <SbSwitch
+                  :model-value="!s.off"
+                  :data-tooltip="s.off ? 'Off for this account' : 'On for this account'"
+                  :aria-label="`${s.name} on`"
+                  @update:model-value="on => setServerOn(s, on)"
+                />
                 <button
                   v-if="s.writable"
                   class="acct-icon-btn"
@@ -245,7 +260,8 @@
                 ><SbIcon name="trash-2" :size="13" tone="muted" /></button>
               </div>
               <div v-if="serverAbout(s)" class="acct-mcp__target acct-mcp__target--text">{{ serverAbout(s) }}</div>
-              <div class="acct-mcp__target" :title="serverTarget(s)">{{ serverTarget(s) }}</div>
+              <div v-if="serverNotes[s.id]" class="acct-mcp__status" :class="`acct-mcp__status--${serverNotes[s.id].tone}`">{{ serverNotes[s.id].text }}</div>
+              <div v-if="serverTarget(s)" class="acct-mcp__target" :title="serverTarget(s)">{{ serverTarget(s) }}</div>
               <div v-if="s.env.length || s.headers.length" class="acct-mcp__meta">
                 <span v-for="p in [...s.headers, ...s.env]" :key="p.key" class="acct-mcp__pair">
                   {{ p.key }}<span class="acct-mcp__pair-value">={{ p.value }}</span>
@@ -616,6 +632,7 @@
 <script setup>
 import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import SbIcon from './SbIcon.vue';
+import SbSwitch from './SbSwitch.vue';
 import ActivityHeatmap from './ActivityHeatmap.vue';
 import UsageStats from './UsageStats.vue';
 
@@ -754,6 +771,32 @@ function providesText(p) {
   return `${p.scope} scope · ${parts.join(', ')}`;
 }
 
+// What the last Reconnect or switch came to, by server.
+const serverNotes = ref({});
+const reconnecting = ref({});
+const note = (s, tone, text) => { serverNotes.value = { ...serverNotes.value, [s.id]: { tone, text } }; };
+
+async function reconnectServer(s) {
+  reconnecting.value = { ...reconnecting.value, [s.id]: true };
+  try {
+    const res = await window.api.reconnectAccountMcp(accountId.value, s.name);
+    const many = n => `${n} session${n === 1 ? '' : 's'}`;
+    if (!res.sessions) note(s, 'warn', 'No chat sessions of this account are running. A new one connects by itself.');
+    else if (res.connected === res.sessions) note(s, 'ok', `Connected again in ${many(res.sessions)}.`);
+    else note(s, 'bad', `Connected in ${res.connected} of ${many(res.sessions)}: ${res.error}`);
+  } finally {
+    reconnecting.value = { ...reconnecting.value, [s.id]: false };
+  }
+}
+
+async function setServerOn(s, on) {
+  const id = accountId.value;
+  const res = await window.api.setAccountMcpEnabled(id, s.name, on);
+  if (!res?.ok) { note(s, 'bad', res?.error || 'It could not be changed.'); return; }
+  note(s, 'ok', `${on ? 'On' : 'Off'} in sessions started from now on.`);
+  await loadMcp(id);
+}
+
 async function checkServer(s) {
   if (checking_.value[s.id]) return;
   checking_.value = { ...checking_.value, [s.id]: true };
@@ -774,7 +817,7 @@ async function checkAll() {
   if (checkingAll.value) return;
   checkingAll.value = true;
   try {
-    for (const s of accountServers.value) {
+    for (const s of accountServers.value.filter(a => !a.off && a.scope !== 'connector')) {
       if (accountId.value == null) break;
       await checkServer(s);
     }
@@ -1254,6 +1297,7 @@ async function load(id) {
     checking_.value = {};
     addOpen.value = false;
     buddyResult.value = null;
+    serverNotes.value = {};
     formError.value = '';
     showProjectServers.value = false;
     // So does the catalogue: marketplaces are per Claude home.

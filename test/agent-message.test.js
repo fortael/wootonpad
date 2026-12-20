@@ -61,3 +61,10 @@ test('on the stream a background agent ends with its report, a command with a li
   const shell = finishedTask({ task_id: 'b', status: 'failed', summary: 'Background command "x" failed' });
   assert.deepEqual([shell.kind, shell.title, shell.body], ['task', 'Background command "x" failed', '']);
 });
+
+test('the summary a compact leaves is told, and stripped of what is for the model', () => {
+  const { compactSummary } = require('../src/vue/agent-message.js');
+  const msg = compactSummary('This session is being continued from a previous conversation that ran out of context. The summary below covers it.\n\n<system-reminder>\n<tools-used-before-summary>Bash</tools-used-before-summary>\n</system-reminder>\nSummary:\n1. Goal\n');
+  assert.deepEqual([msg.kind, msg.body], ['compact', '1. Goal']);
+  assert.equal(compactSummary('Why is this session being continued?'), null);
+});

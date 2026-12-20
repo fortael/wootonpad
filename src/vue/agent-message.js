@@ -84,11 +84,24 @@ export function injectedText(text) {
   const source = String(text || '').trim();
   // How far a picture was scaled, for the model to aim by.
   if (!source || /^\[Image: original /.test(source)) return null;
+  const summary = compactSummary(source);
+  if (summary) return summary;
   const skill = source.match(/^Base directory for this skill: (\S.*)\n*/);
   return {
     kind: 'injected', from: '', status: '', tokens: 0, durationMs: 0,
     title: skill ? `Skill ${skill[1].split(/[\\/]/).filter(Boolean).pop()}` : '',
     body: skill ? source.slice(skill[0].length) : source,
+  };
+}
+
+/** What a compact left of the conversation, given to the model as the user's words. */
+export function compactSummary(text) {
+  const source = String(text || '');
+  if (!/^\s*This session is being continued from a previous conversation/.test(source)) return null;
+  return {
+    kind: 'compact', from: '', title: '', status: '', tokens: 0, durationMs: 0,
+    body: source.replace(/<system-reminder>[\s\S]*?<\/system-reminder>\s*/g, '')
+      .replace(/^\s*This session is being continued[^\n]*\n+/, '').replace(/^Summary:\s*/, '').trim(),
   };
 }
 
@@ -120,7 +133,7 @@ export function unqueued(entry) {
   const queued = entry?.type === 'attachment' && entry.attachment?.type === 'queued_command' ? entry.attachment : null;
   if (!queued?.prompt) return entry;
   return {
-    type: 'user', uuid: entry.uuid, timestamp: queued.timestamp || entry.timestamp, origin: queued.origin,
+    type: 'user', uuid: queued.source_uuid || entry.uuid, timestamp: queued.timestamp || entry.timestamp, origin: queued.origin,
     message: { role: 'user', content: queued.prompt },
   };
 }

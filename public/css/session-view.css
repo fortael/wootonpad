@@ -1866,6 +1866,17 @@
 
 /* ─── Body panels ───────────────────────────────────────────────── */
 
+/* A plan waiting for an answer: read in place, so it has most of the height. */
+.sbx-req__plan {
+  max-height: 46vh;
+  overflow: auto;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+  flex: none;
+}
+
 .sbx-req__detail,
 .sbx-req__preview {
   max-height: 140px;

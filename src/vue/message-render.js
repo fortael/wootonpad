@@ -23,7 +23,7 @@ import {
 import { isServiceTool, describeMcpCall, describeToolNames, readableResult } from './mcp-tools.js';
 import { LUCIDE } from './lucide-icons.js';
 import { isInterruptLine } from './turn-start.js';
-import { agentEnvelope, launchedAgent, injectedText, finishedTask } from './agent-message.js';
+import { agentEnvelope, launchedAgent, injectedText, compactSummary, finishedTask } from './agent-message.js';
 
 // ── Helpers ───────────────────────────────────────────────────────
 function escHtml(str) {
@@ -221,7 +221,7 @@ function onRendererClick(event) {
   }
 
   const agentHead = target.closest('.sbx-agentmsg__head');
-  if (agentHead) {
+  if (agentHead && !target.closest('.sbx-agent-open')) {
     const open = agentHead.getAttribute('aria-expanded') !== 'true';
     agentHead.setAttribute('aria-expanded', String(open));
     agentHead.nextElementSibling.hidden = !open;
@@ -1536,6 +1536,14 @@ const toolRenderers = {
   Skill(input) {
     return toolBlock(WEB_COLOR, 'Skill', '<code>' + escHtml(input.skill || '') + '</code>', null);
   },
+  ExitPlanMode(input) {
+    const plan = String(input.plan || '');
+    const body = document.createElement('div');
+    body.className = 'jsonl-text';
+    setRichText(body, plan);
+    const title = plan.match(/^#+\s+(.+)$/m)?.[1] || previewLine(plan, 100);
+    return toolBlock(TOOL_COLOR.Read, 'Plan', '<span class="jsonl-tool-detail">' + escHtml(title) + '</span>', body);
+  },
   ToolSearch(input) {
     const query = String(input.query || '');
     const select = query.startsWith('select:');
@@ -2287,6 +2295,20 @@ function joinToolRuns(container) {
 }
 
 /**
+ * A prompt the files can be put back to: a button on its corner, shown while
+ * the pointer is over it. What it does is the chat's — see rewindTo.
+ */
+function markRewindable(el, uuid) {
+  const button = wtoolPart('button', 'jsonl-rewind');
+  button.type = 'button';
+  button.dataset.rewind = uuid;
+  button.dataset.tooltip = 'Put files back to before this message';
+  button.setAttribute('aria-label', 'Put files back to before this message');
+  button.append(makeIcon('rotate-ccw', 12));
+  el.append(button);
+}
+
+/**
  * The prompt just sent, echoed into the transcript.
  *
  * One entry, images above the sentence — the shape `renderJsonlEntry` builds
@@ -2475,6 +2497,15 @@ function noteLaunchedAgent(entry) {
   if (agent) agentTitles.set(agent.id, agent.title);
 }
 
+/** To the agent's own transcript — the view Background tasks opens. */
+function openAgentButton(id) {
+  // In a head that is a button itself, so not one of its own.
+  const el = wtoolPart('span', 'jsonl-tool-live__act sbx-agent-open', 'Open');
+  el.setAttribute('role', 'button');
+  el.dataset.openAgent = id;
+  return el;
+}
+
 const AGENT_MESSAGE_LABELS = { report: 'Subagent report', task: 'Background task', message: 'Message from a session', injected: 'Instructions' };
 const AGENT_MESSAGE_ICONS = { task: 'terminal', injected: 'file-text' };
 
@@ -2488,6 +2519,75 @@ function renderAgentMessage(msg, at) {
   el.className = 'jsonl-entry jsonl-assistant';
   el.appendChild(renderAgentCard(msg));
   appendWhen(el, at);
+  return el;
+}
+
+// ── Work that runs ────────────────────────────────────────────────
+
+/**
+ * Under the rows of calls that are running: what each is doing, and the ways to
+ * stop waiting for it. `tasks` is everything that runs now — session-tasks.js.
+ *
+ * @param {HTMLElement} container
+ * @param {Array<object>} tasks
+ * @param {(toolUseId: string) => HTMLElement|null} nodeOf
+ */
+function paintTasks(container, tasks, nodeOf) {
+  const live = new Map(tasks.map(t => [t.toolUseId, t]));
+  for (const strip of container.querySelectorAll('.jsonl-tool-live')) {
+    if (!live.has(strip.dataset.call)) strip.remove();
+  }
+  for (const task of tasks) {
+    const row = task.toolUseId && nodeOf(task.toolUseId);
+    const header = row?.querySelector(':scope > .jsonl-tool-header');
+    if (!header) continue;
+    let strip = row.querySelector(':scope > .jsonl-tool-live');
+    if (!strip) {
+      strip = wtoolPart('div', 'jsonl-tool-live');
+      strip.dataset.call = task.toolUseId;
+      strip.append(wtoolPart('span', 'jsonl-tool-live__dot'), wtoolPart('span', 'jsonl-tool-live__doing'), wtoolPart('span', 'jsonl-tool-live__facts'));
+      header.after(strip);
+    }
+    strip.children[1].textContent = task.doing || (task.background ? 'Running in the background' : 'Running');
+    strip.children[2].textContent = [
+      task.toolUses ? `${task.toolUses} tool${task.toolUses === 1 ? '' : 's'}` : '',
+      task.tokens ? `${shortTokenCount(task.tokens)} tokens` : '',
+    ].filter(Boolean).join(' · ');
+    // The one that holds the turn up can be let go of; the one behind it, ended.
+    const action = task.background ? 'stop' : 'background';
+    if (strip.dataset.action !== action) {
+      strip.dataset.action = action;
+      strip.querySelector('button.jsonl-tool-live__act')?.remove();
+      const button = wtoolPart('button', 'jsonl-tool-live__act', task.background ? 'Stop' : 'Move to background');
+      button.type = 'button';
+      button.dataset[task.background ? 'stopTask' : 'backgroundCall'] = task.background ? task.id : task.toolUseId;
+      if (task.kind === 'agent' && !strip.querySelector('.sbx-agent-open')) strip.append(openAgentButton(task.id));
+      strip.append(button);
+    }
+  }
+}
+
+/** Tokens the conversation had before the compact whose summary comes next. */
+let compactedFrom = 0;
+
+function noteCompact(record) {
+  compactedFrom = record?.preTokens || record?.compactMetadata?.preTokens || record?.compact_metadata?.pre_tokens || 0;
+}
+
+/** Where the conversation was compacted; what it was compacted into is under it. */
+function renderCompact(msg) {
+  const el = wtoolPart('div', 'jsonl-entry jsonl-compacted');
+  const head = wtoolPart('button', 'sbx-agentmsg__head jsonl-compacted__head');
+  head.type = 'button';
+  head.setAttribute('aria-expanded', 'false');
+  head.append(wtoolPart('span', 'jsonl-compacted__label', 'Compacted session'));
+  if (compactedFrom) head.append(wtoolPart('span', 'jsonl-compacted__from', `from ${shortTokenCount(compactedFrom)} tokens`));
+  head.append(makeIcon('chevron-down', 12));
+  compactedFrom = 0;
+  const body = wtoolPart('div', 'sbx-agentmsg__body jsonl-compacted__body jsonl-text');
+  setRichText(body, msg.body);
+  body.hidden = true;
+  el.append(head, body);
   return el;
 }
 
@@ -2506,6 +2606,7 @@ function renderAgentCard(msg) {
     msg.durationMs < 60000 ? (msg.durationMs && formatDuration(msg.durationMs)) : `${Math.round(msg.durationMs / 60000)}m`,
   ].filter(Boolean).join(' · ');
   if (facts) head.append(wtoolPart('span', 'sbx-agentmsg__facts', facts));
+  if (msg.kind === 'report' && msg.from) head.append(openAgentButton(msg.from));
   card.appendChild(head);
   if (msg.body) {
     head.type = 'button';
@@ -2564,6 +2665,7 @@ function renderViewItems(items, toolResults, opts) {
         const envelope = localCommandEnvelope(item.text);
         if (envelope) {
           if (envelope.kind === 'caveat') break;     // plumbing, not a message
+          if (envelope.kind === 'output' && /^Compacted\b/.test(envelope.text)) break;   // renderCompact has said it
           const block = envelope.kind === 'call'
             ? renderSlashCall(envelope)
             : Object.assign(document.createElement('div'), { className: 'jsonl-slash' });
@@ -2575,9 +2677,10 @@ function renderViewItems(items, toolResults, opts) {
           frag.appendChild(entry);
           break;
         }
-        if (item.injected) {
+        if (item.injected || (item.role === 'user' && compactSummary(item.text))) {
           const injected = injectedText(item.text);
-          if (injected) openToolGroup(frag).appendChild(renderAgentCard(injected));
+          if (injected?.kind === 'compact') frag.appendChild(renderCompact(injected));
+          else if (injected) openToolGroup(frag).appendChild(renderAgentCard(injected));
           break;
         }
         const el = document.createElement('div');
@@ -2728,6 +2831,9 @@ function renderJsonlEntry(entry, toolResultMap, opts) {
 
   if (entry._localSlash) {
     const call = entry._localSlash;
+    // The line across the chat has said it.
+    const said = (call.output || '').trim();
+    if (call.name === 'compact' ? !said || /^Compacted\b/.test(said) : !call.name && /^Compacted\b/.test(said)) return null;
     // A window that starts mid-command has the output and not the invocation.
     let block;
     if (call.name) {
@@ -2752,6 +2858,8 @@ function renderJsonlEntry(entry, toolResultMap, opts) {
   // The CLI writes the title again after every turn, changed or not, to keep it
   // near the end of the file. It is in the header; here it is nobody's message.
   if (entry.type === 'custom-title') return null;
+
+  if (entry.subtype === 'compact_boundary') { noteCompact(entry); return null; }
 
   if (entry.type === 'system') {
     const div = document.createElement('div');
@@ -2826,6 +2934,7 @@ function renderJsonlEntry(entry, toolResultMap, opts) {
   const only = role === 'user' && contentBlocks.length === 1 && contentBlocks[0]?.type === 'text' ? contentBlocks[0] : null;
   let fromAgent = only && entry.origin?.kind !== 'human' && agentEnvelope(only.text);
   // A picture's record is meta too, and a command's output is drawn as one.
+  if (only && entry.isCompactSummary) fromAgent = compactSummary(only.text);
   if (!fromAgent && only && entry.isMeta && !only._localCmd && !/^\s*\[Image: source:/.test(only.text || '')) {
     fromAgent = injectedText(only.text);
     if (!fromAgent) return null;
@@ -2833,7 +2942,9 @@ function renderJsonlEntry(entry, toolResultMap, opts) {
   if (fromAgent?.kind === 'receipt') return null;
   if (fromAgent) {
     let el;
-    if (fromAgent.kind === 'injected') {
+    if (fromAgent.kind === 'compact') {
+      el = renderCompact(fromAgent);
+    } else if (fromAgent.kind === 'injected') {
       // A skill's text follows the call that asked for it: a row of that run.
       el = document.createElement('div');
       openToolGroup(el).appendChild(renderAgentCard(fromAgent));
@@ -2955,6 +3066,7 @@ function renderJsonlEntry(entry, toolResultMap, opts) {
   }
 
   if (!div.children.length) return null;
+  if (visualRole === 'user' && entry.uuid && !entry.isMeta) markRewindable(div, entry.uuid);
   // An entry that is only WootonPad cards is spaced as one — see wootonEntry.
   if (Array.from(div.children).every(child => child.classList.contains('sbx-wtool'))) {
     div.classList.add('sbx-wtool-entry');
@@ -2972,6 +3084,6 @@ function renderJsonlEntry(entry, toolResultMap, opts) {
 }
 
 
-export { renderJsonlEntry, noteLaunchedAgent, shrink, openLightbox };
+export { renderJsonlEntry, noteLaunchedAgent, noteCompact, paintTasks, markRewindable, shrink, openLightbox };
 
 export { renderViewItems };

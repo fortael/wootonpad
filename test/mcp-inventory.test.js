@@ -310,3 +310,24 @@ test('the project path goes through hostPath before it reaches the disk', () => 
     fs.rmSync(home.dir, { recursive: true, force: true });
   }
 });
+
+test('a server is switched off for the account and back on, the rest of settings kept', (t) => {
+  const inventory = require('../mcp-inventory');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wooton-mcp-off-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const settings = path.join(dir, 'settings.json');
+  const own = { theme: 'dark', deniedMcpServers: [{ serverCommand: ['x'] }], mcpServers: { a: { command: 'a' } } };
+  fs.writeFileSync(settings, JSON.stringify(own));
+  const user = path.join(dir, '.claude.json');
+  fs.writeFileSync(user, JSON.stringify({ claudeAiMcpEverConnected: ['claude.ai Gmail'] }));
+  const off = () => inventory.readMcpInventory({ configDir: dir, userConfigPath: user }).servers.filter(s => s.off).map(s => s.name);
+  inventory.setServerEnabled({ configDir: dir, name: 'claude.ai Gmail', enabled: false });
+  inventory.setServerEnabled({ configDir: dir, name: 'claude.ai Gmail', enabled: false });
+  assert.deepEqual(off(), ['claude.ai Gmail']);
+  assert.equal(JSON.parse(fs.readFileSync(settings, 'utf8')).deniedMcpServers.length, 2);
+  inventory.setServerEnabled({ configDir: dir, name: 'claude.ai Gmail', enabled: true });
+  assert.deepEqual(JSON.parse(fs.readFileSync(settings, 'utf8')), own);
+  fs.writeFileSync(settings, '{ "theme": ');
+  assert.throws(() => inventory.setServerEnabled({ configDir: dir, name: 'a', enabled: false }), /left alone/);
+  assert.equal(fs.readFileSync(settings, 'utf8'), '{ "theme": ');
+});
