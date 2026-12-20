@@ -160,7 +160,31 @@ const UNDECLARED_SILENT = new Set([
   'permission_check_status',
   'post_turn_summary',
   'task_summary',
+  // The title reaches the header and the lists from the transcript.
+  'session_title_changed',
+  // The rest of what CLI 2.1.312 can send about itself: the state of a turn, of
+  // the repository, of a request already answered elsewhere.
+  'session_metadata',
+  'turn_starting',
+  'turn_began_before_init',
+  'turn_preempted',
+  'turn_handoff_available',
+  'per_turn_effort_changed',
+  'inherited_asks_settled',
+  'checkpoint_done',
+  'code_change_published',
+  'vcs_state_changed',
+  'dev_intent',
+  'feedback_draft_queued',
+  'peer_message_hold',
+  'tool_host_result',
 ]);
+
+/** Undeclared too, but worth a word, and they come without one. */
+const UNDECLARED_NOTICES: Record<string, string> = {
+  instruction_size_warning: 'The instruction files (CLAUDE.md) are over the recommended size',
+  file_attachments_missing: 'Some attachments did not reach the session',
+};
 
 /**
  * The same for whole message types. `command_lifecycle` follows a prompt sent
@@ -168,7 +192,7 @@ const UNDECLARED_SILENT = new Set([
  */
 const UNDECLARED_SILENT_TYPES = new Set(['command_lifecycle']);
 
-function normalizeUndeclared(message: { subtype?: unknown; error?: unknown }): ViewItem[] {
+function normalizeUndeclared(message: { subtype?: unknown; error?: unknown; content?: unknown; level?: unknown }): ViewItem[] {
   if (typeof message.subtype !== 'string') return unknown(message);
   if (UNDECLARED_SILENT.has(message.subtype)) return silent(`undeclared:${message.subtype}`);
   // Mod pushes (`ui_panes`, `ui_invalidate`, `ui_status`, …): drawn beside the
@@ -183,6 +207,13 @@ function normalizeUndeclared(message: { subtype?: unknown; error?: unknown }): V
   // looks most like a glitch.
   if (message.subtype === 'error' && typeof message.error === 'string' && message.error.trim()) {
     return notice('error', message.error.trim());
+  }
+
+  if (Object.hasOwn(UNDECLARED_NOTICES, message.subtype)) return notice('warn', UNDECLARED_NOTICES[message.subtype]);
+  // One that brings its own sentence — `model_fallback` and its like — has
+  // said what it is.
+  if (typeof message.content === 'string' && message.content.trim()) {
+    return notice(message.level === 'error' ? 'error' : message.level === 'warning' ? 'warn' : 'info', message.content.trim());
   }
 
   return unknown(message);

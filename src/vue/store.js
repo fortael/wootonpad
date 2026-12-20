@@ -159,6 +159,9 @@ export const store = reactive({
   // open. Set by clicking an `@file` mention in the chat — the answer to "what
   // is in that file" belongs beside the conversation, not in place of it.
   sidePanelFile: null,
+  // What the session's panel is asked to show of the changes, taken by it at
+  // once: an absolute path, or '' for the list — see reviewInSidePanel.
+  sidePanelReview: null,
 
   // Mirrored out of the tab panels that own them, because the collapsed rail
   // draws the same lists while those panels are folded away. The panels stay

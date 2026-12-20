@@ -26,7 +26,8 @@ const { startHookServer, stopHookServer } = require('./hook-server');
 const { buildHookSettings } = require('./hook-settings');
 const { SessionStatusTracker } = require('./session-status');
 const {
-  readTranscriptWindow, readSessionLandmarks, readSessionPlan, readPlanStep, recordIndexAtTime, forgetTranscript,
+  readTranscriptWindow, readSessionLandmarks, readSessionPlan, readPlanStep, readSessionChanges,
+  recordIndexAtTime, forgetTranscript,
 } = require('./transcript-window');
 const { createDockAttention } = require('./dock-attention');
 const { createSessionAlerts } = require('./session-alerts');
@@ -54,6 +55,7 @@ const externalEditors = require('./external-editors');
 const { createEditorLauncher } = require('./editor-launcher');
 const sessionHandover = require('./session-handover');
 const { createWorktrees } = require('./worktrees');
+const { turnMark } = require('./turn-changes');
 const chatAgent = require('./chat-agent');
 const { toolPolicy, sdkToolRules } = require('./tool-policy');
 const projectFiles = require('./project-files');
@@ -973,6 +975,8 @@ function startSdkSessionFor(sessionId, projectPath, isNew, sessionOptions) {
     },
 
     onMessage: (id, message) => {
+      // A stopped turn ends without a Stop hook; this line is all there is.
+      if (turnMark(message) === 'interrupt') sessionStatus.apply({ session_id: id, hook_event_name: 'Stop' });
       if (message?.type === 'result') {
         recordManagerSpend(id, message);
         retireIfHandedOver(id);
@@ -5479,6 +5483,19 @@ ipcMain.handle('session-plan-step', (_event, sessionId, planId, stepKey) => {
     return { ok: true, ...readPlanStep(jsonlPath, planId, stepKey) };
   } catch (err) {
     return { ok: false, error: err.message };
+  }
+});
+
+// --- IPC: session-changes ---
+// The "changed files" cards under the turns that earned one. See turn-changes.js.
+ipcMain.handle('session-changes', (_event, sessionId) => {
+  const paths = sessionTranscriptPaths(sessionId);
+  if (!paths) return { ok: false, cards: [] };
+  try {
+    return { ok: true, cards: readSessionChanges(paths.parentPath, subagentTasks.subagentsDir(paths.sessionDir)) };
+  } catch {
+    // A session with no transcript yet is the normal case for a new one.
+    return { ok: false, cards: [] };
   }
 });
 

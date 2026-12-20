@@ -9,6 +9,9 @@
 
 const INTERRUPTED = /^\[Request interrupted by user/;
 
+/** The line the CLI writes as the user's when a turn is stopped. */
+export const isInterruptLine = text => INTERRUPTED.test(String(text || '').trim());
+
 /** Did the user say this, or is it the CLI talking to the model? */
 function isPrompt(entry) {
   if (!entry || entry.type !== 'user' || entry.isMeta || entry.isSidechain) return false;

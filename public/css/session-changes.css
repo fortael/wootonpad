@@ -1,0 +1,110 @@
+/* What a big piece of work did to the files: a card under the answer that ended
+   it — see turn-changes.js and ChangesCard.vue. The frame is the plan card's. */
+
+.sbx-changes {
+  margin: var(--space-4) 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+
+.sbx-changes__head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.sbx-changes__title { color: var(--text-primary); }
+.sbx-changes__added { color: var(--diff-added); }
+.sbx-changes__deleted { color: var(--diff-deleted); }
+.sbx-changes__added,
+.sbx-changes__deleted { font-variant-numeric: tabular-nums; }
+
+.sbx-changes__link,
+.sbx-changes__row {
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sbx-changes__link {
+  margin-left: 4px;
+  padding: 0;
+  color: var(--text-tertiary);
+}
+
+.sbx-changes__link:hover,
+.sbx-changes__more:hover { color: var(--text-primary); }
+
+.sbx-changes__list {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-2) 0;
+}
+
+.sbx-changes__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px var(--space-4);
+  color: var(--text-primary);
+}
+
+.sbx-changes__row:hover { background: color-mix(in srgb, var(--text-primary) 5%, transparent); }
+
+.sbx-changes__icon { flex-shrink: 0; color: var(--text-tertiary); }
+
+.sbx-changes__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sbx-changes__mark.is-added { color: var(--diff-added); }
+.sbx-changes__mark.is-deleted { color: var(--diff-deleted); }
+
+.sbx-changes__folder {
+  flex-shrink: 10;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Both start at one edge, so the column reads as a chart. */
+.sbx-changes__bars {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  width: 98px;
+  margin-left: auto;
+}
+
+.sbx-changes__bars i {
+  height: 4px;
+  border-radius: 2px;
+}
+
+.sbx-changes__bars .is-added { background: var(--diff-added); }
+.sbx-changes__bars .is-deleted { background: var(--diff-deleted); }
+
+.sbx-changes__count {
+  flex-shrink: 0;
+  text-align: right;
+}
+
+.sbx-changes__count.sbx-changes__added { min-width: var(--added-w); }
+.sbx-changes__count.sbx-changes__deleted { min-width: var(--deleted-w); }
+
+/* Under the names, past the icon. */
+.sbx-changes__more {
+  padding-left: calc(var(--space-4) + 21px);
+  color: var(--text-tertiary);
+}

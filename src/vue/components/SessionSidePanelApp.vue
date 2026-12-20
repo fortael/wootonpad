@@ -1088,6 +1088,33 @@ async function openDiff(filePath) {
 
 function closeDiff() { activeDiff.value = null; }
 
+// A file picked on a "changed files" card — see reviewInSidePanel. What is
+// already committed, or outside this working tree, has no diff here: the file
+// itself is shown instead. `immediate`, for the reason the file overlay's is.
+watch(() => store.sidePanelReview, async (path) => {
+  if (path === null || isChat.value) return;
+  store.sidePanelReview = null;
+  if (!path) {
+    // The list, from under whatever was open over it.
+    closeDiff();
+    closeFile();
+    changesView.value = 'files';
+    return;
+  }
+  const inside = root => path.startsWith(`${root.replace(/\/$/, '')}/`);
+  if (isGroup.value) {
+    const owner = groupProjects.value.find(inside);
+    // Changing project clears both overlays, so that has to be over first.
+    if (owner) { scopeTo(owner); await nextTick(); }
+  }
+  const root = projectPath.value;
+  const changes = inside(root) ? await window.api.getProjectChanges(root).catch(() => null) : null;
+  if (projectPath.value !== root) return;
+  const rel = path.slice(root.replace(/\/$/, '').length + 1);
+  if (changes?.changedFiles.some(f => f.file === rel)) openDiff(rel);
+  else store.sidePanelFile = path;
+}, { immediate: true });
+
 // ── File overlay ──────────────────────────────────────────────────
 //
 // A file someone clicked in the conversation. Read-only: this is a reference

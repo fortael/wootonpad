@@ -21,7 +21,9 @@
 // purpose, not something an upward scroll does by accident.
 
 const fs = require('fs');
-const { createPlan, foldEntry, stepEntries, serializePlan } = require('./session-plan');
+const path = require('path');
+const { createPlan, foldEntry, planCards, stepEntries, serializePlan } = require('./session-plan');
+const { turnMark, editsOf, changeCards } = require('./turn-changes');
 
 const NEWLINE = 10;
 const BOUNDARY_NEEDLE = Buffer.from('"compact_boundary"');
@@ -209,13 +211,15 @@ function readTranscriptWindow(filePath, opts = {}) {
  * Record indices whose own line contains `needle`, in order.
  *
  * One hit per record: the search resumes at the end of the record it landed in,
- * so a record mentioning the needle twice is still one index.
+ * so a record mentioning the needle twice is still one index. `from` is the
+ * first record looked at.
  */
-function recordsMatching(index, needle) {
+function recordsMatching(index, needle, from = 0) {
   const { buf, starts, ends } = index;
   const out = [];
-  let at = 0;
-  let rec = 0;
+  if (from >= starts.length) return out;
+  let at = starts[from];
+  let rec = from;
   let found = 0;
   while ((found = buf.indexOf(needle, at)) !== -1) {
     while (rec < starts.length && ends[rec] <= found) rec++;
@@ -453,9 +457,120 @@ function readPlanStep(filePath, planId, stepKey) {
   return { entries: stepEntries(records), truncated };
 }
 
+const USER_NEEDLE = Buffer.from('"type":"user"');
+const ASSISTANT_NEEDLE = Buffer.from('"type":"assistant"');
+const ANSWER_NEEDLE = Buffer.from('"tool_use_id"');
+const EDIT_NEEDLES = ['"structuredPatch"', '"bashEditDiff"'].map(s => Buffer.from(s));
+
+/**
+ * What was read of each transcript for its changes, the subagents' included.
+ * An answer to an edit carries the whole file it edited, so the ones already
+ * read are kept: a transcript only grows.
+ */
+const workCache = new Map();
+const MAX_CACHED_WORK = 200;
+
+/**
+ * The turns and the edits of one transcript file.
+ * @param {() => ReturnType<typeof loadIndex>} read  the file's index, asked for
+ *   only when the file has moved
+ */
+function readWork(filePath, read) {
+  const stat = fs.statSync(filePath);
+  let work = workCache.get(filePath);
+  if (work?.size !== stat.size || work.mtimeMs !== stat.mtimeMs) {
+    const index = read();
+    const { starts, buf } = index;
+    // The last line may still be being written.
+    const total = buf[buf.length - 1] === NEWLINE ? starts.length : Math.max(0, starts.length - 1);
+    if (!work || work.total > total || (work.total && starts[work.total - 1] !== work.lastStart)) {
+      work = { total: 0, marks: [], edits: [], seen: new Set() };
+    }
+    const from = work.total;
+    const within = needle => recordsMatching(index, needle, from).filter(at => at < total);
+
+    // The CLI can write a stretch of history into the file again, word for word.
+    const isRepeat = (record) => {
+      if (!record?.uuid) return false;
+      if (work.seen.has(record.uuid)) return true;
+      work.seen.add(record.uuid);
+      return false;
+    };
+    const line = at => buf.subarray(starts[at], index.ends[at]);
+    for (const at of within(USER_NEEDLE)) {
+      if (line(at).includes(ANSWER_NEEDLE)) continue;
+      const record = parseRecord(index, at);
+      const kind = turnMark(record);
+      if (kind && !isRepeat(record)) work.marks.push({ kind, id: record.uuid || String(at), index: at, at: Date.parse(record.timestamp) || 0 });
+    }
+    for (const at of within(ASSISTANT_NEEDLE)) {
+      // Every one is an answer, and the last before a prompt is the one that
+      // ended its turn: the rest are dropped as they are passed.
+      const last = work.marks.findLast(m => m.index < at);
+      const time = recordTime(index, at);
+      // Older than what it would follow: history written again.
+      if (!last || !(time >= Math.max(last.at, last.answeredAt || 0))) continue;
+      last.answeredAt = time;
+      last.answer = at;
+    }
+    const edited = new Set(EDIT_NEEDLES.flatMap(within));
+    for (const at of [...edited].sort((a, b) => a - b)) {
+      const record = parseRecord(index, at);
+      const files = editsOf(record);
+      if (files.length && !isRepeat(record)) work.edits.push({ at: Date.parse(record.timestamp) || 0, files });
+    }
+
+    const open = work.marks.at(-1);
+    const stop = open?.answer === undefined ? null : parseRecord(index, open.answer)?.message?.stop_reason;
+    Object.assign(work, {
+      size: stat.size, mtimeMs: stat.mtimeMs, total, lastStart: starts[total - 1],
+      // A turn waiting on a tool is still going, whoever is asking.
+      settled: !!stop && stop !== 'tool_use',
+    });
+  }
+  workCache.delete(filePath);
+  workCache.set(filePath, work);
+  while (workCache.size > MAX_CACHED_WORK) workCache.delete(workCache.keys().next().value);
+  return work;
+}
+
+/**
+ * The "changed files" cards of one session — see turn-changes.js for which
+ * turns get one.
+ *
+ * @param {string} filePath
+ * @param {string} [agentsDir]  its subagents' transcripts: their edits are the
+ *   work of the turn that sent them
+ */
+function readSessionChanges(filePath, agentsDir) {
+  const { marks, edits, settled } = readWork(filePath, () => loadIndex(filePath));
+  const all = [...edits];
+  let agents = [];
+  try { agents = agentsDir ? fs.readdirSync(agentsDir).filter(f => f.endsWith('.jsonl')) : []; } catch { /* none */ }
+  for (const name of agents) {
+    const agentPath = path.join(agentsDir, name);
+    try {
+      all.push(...readWork(agentPath, () => {
+        const buf = fs.readFileSync(agentPath);
+        return { buf, ...indexBuffer(buf) };
+      }).edits);
+    } catch { /* went away while being read */ }
+  }
+
+  const turns = [];
+  marks.forEach((mark, i) => {
+    const over = i < marks.length - 1 || settled;
+    if (mark.kind === 'prompt') turns.push({ id: mark.id, at: mark.at, endedAt: (over && mark.answeredAt) || 0 });
+    // Stopped by hand: over, whatever it was in the middle of.
+    else if (turns.length) turns.at(-1).endedAt = Math.max(mark.at, mark.answeredAt || 0);
+  });
+  return changeCards({ turns, edits: all, plans: planCards(readSessionPlan(filePath)) });
+}
+
 /** Drop a file's cached index — used when a session is deleted or re-keyed. */
 function forgetTranscript(filePath) {
   indexCache.delete(filePath);
+  workCache.delete(filePath);
 }
 
 module.exports = {
@@ -463,6 +578,7 @@ module.exports = {
   readSessionLandmarks,
   readSessionPlan,
   readPlanStep,
+  readSessionChanges,
   recordIndexAtTime,
   forgetTranscript,
 };

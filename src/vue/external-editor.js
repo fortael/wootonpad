@@ -4,6 +4,24 @@
 
 import { computed, reactive, ref, watch } from 'vue';
 
+/**
+ * Open a file by its full path in the editor chosen for the project it is in.
+ * False when that is WootonPad itself, or the editor did not open.
+ *
+ * @param {string} path
+ * @param {string[]} roots  the projects it may be in; trees can nest, so the
+ *   deepest one that holds it counts
+ */
+export async function openInChosenEditor(path, roots) {
+  const root = roots.map(r => r.replace(/\/$/, '')).filter(r => path.startsWith(`${r}/`))
+    .sort((a, b) => b.length - a.length)[0];
+  if (!root) return false;
+  const known = await window.api.externalEditors?.(root).catch(() => null);
+  if (!known?.editors.some(e => e.id === known.chosen)) return false;
+  const res = await window.api.openInExternalEditor(root, known.chosen, path.slice(root.length + 1)).catch(() => null);
+  return !!res?.ok;
+}
+
 /** @param {import('vue').Ref<string>} projectPath */
 export function useExternalEditor(projectPath) {
   const editors = ref([]);

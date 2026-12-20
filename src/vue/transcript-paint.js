@@ -107,7 +107,8 @@ function entryTime(el) {
  * its spinner.
  *
  * @param {HTMLElement} body
- * @param {Array<object>} cards  planCards(), oldest first
+ * @param {Array<object>} cards  planCards(), oldest first, or mergeCards() — whose
+ *   `nextAt` says when what came after a card began
  * @param {(id: string) => HTMLElement} nodeFor  the node a card is drawn into
  * @param {{ skip?: Array, floor?: HTMLElement|null, moreAbove?: boolean }} [live]
  *   `skip`: rows still being written. `floor`: what stays below every card.
@@ -121,8 +122,8 @@ export function placePlanCards(body, cards, nodeFor, { skip = [], floor = null, 
     .map(el => ({ el, at: entryTime(el), prompt: el.classList.contains('jsonl-user') }));
   const after = cards.map((card, i) => {
     if (!card.doneAt) return null;
-    const nextPlan = cards[i + 1]?.startedAt || Infinity;
-    return entries.find(e => e.at > card.doneAt && (e.prompt || e.at >= nextPlan))?.el || null;
+    const nextAt = (card.nextAt ?? cards[i + 1]?.startedAt) || Infinity;
+    return entries.find(e => e.at > card.doneAt && (e.prompt || e.at >= nextAt))?.el || null;
   });
 
   // Last first, so each has the one below it to stand on.

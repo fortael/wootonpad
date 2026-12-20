@@ -90,6 +90,15 @@ export function openSidePanelFile(path, scope = 'session') {
 }
 
 /**
+ * Show what was changed, beside the session: the changes pane, and over it the
+ * diff of `path` (absolute) when one is named.
+ */
+export function reviewInSidePanel(path = '') {
+  store.sidePanelReview = path;
+  setSidePanelTab('changes');
+}
+
+/**
  * @param {string|null} id
  * @param {'session'|'chat'} [scope]
  */

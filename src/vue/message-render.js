@@ -22,6 +22,7 @@ import {
 } from './memory-tools.js';
 import { isServiceTool, describeMcpCall, describeToolNames, readableResult } from './mcp-tools.js';
 import { LUCIDE } from './lucide-icons.js';
+import { isInterruptLine } from './turn-start.js';
 
 // ── Helpers ───────────────────────────────────────────────────────
 function escHtml(str) {
@@ -2352,6 +2353,21 @@ function renderNotice(item) {
 }
 
 /**
+ * Where a turn was stopped. The CLI writes it down as something the user said;
+ * it is something they did.
+ */
+function renderStopped(at) {
+  const el = document.createElement('div');
+  el.className = 'jsonl-entry jsonl-stopped';
+  const label = document.createElement('span');
+  label.className = 'jsonl-stopped__label';
+  label.append(makeIcon('square-stop', 11), 'Stopped by you');
+  appendWhen(label, at);
+  el.appendChild(label);
+  return el;
+}
+
+/**
  * @param {Array} items      ViewItems from normalize()
  * @param {Map}   [toolResults] tool_use_id → result, so a call and its result
  *                            render as one block the way the transcript does
@@ -2366,6 +2382,10 @@ function renderViewItems(items, toolResults, opts) {
   for (const item of items) {
     switch (item.kind) {
       case 'text': {
+        if (item.role === 'user' && isInterruptLine(item.text)) {
+          frag.appendChild(renderStopped(at));
+          break;
+        }
         // Live, a slash command arrives as its envelopes — the caveat, the
         // invocation, then the output, each its own message. The same three
         // records mergeLocalCommandEntries folds together when read off disk.
@@ -2546,12 +2566,9 @@ function renderJsonlEntry(entry, toolResultMap, opts) {
   const ts = entry.timestamp;
   const timeStr = ts ? new Date(ts).toLocaleTimeString() : '';
 
-  if (entry.type === 'custom-title') {
-    const div = document.createElement('div');
-    div.className = 'jsonl-entry jsonl-meta-entry';
-    div.innerHTML = '<span class="jsonl-meta-icon">T</span> Title set: <strong>' + escHtml(entry.customTitle || '') + '</strong>';
-    return div;
-  }
+  // The CLI writes the title again after every turn, changed or not, to keep it
+  // near the end of the file. It is in the header; here it is nobody's message.
+  if (entry.type === 'custom-title') return null;
 
   if (entry.type === 'system') {
     const div = document.createElement('div');
@@ -2614,6 +2631,12 @@ function renderJsonlEntry(entry, toolResultMap, opts) {
     contentBlocks = [{ type: 'text', text: contentBlocks }];
   }
   if (!Array.isArray(contentBlocks)) return null;
+
+  if (role === 'user' && contentBlocks.length === 1 && isInterruptLine(contentBlocks[0]?.text)) {
+    const el = renderStopped(opts?.timestamps ? ts : null);
+    if (ts) el.dataset.ts = String(new Date(ts).getTime());
+    return el;
+  }
 
   contentBlocks = mergeLocalCommandBlocks(contentBlocks);
 

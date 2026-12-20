@@ -84,6 +84,7 @@ WootonPad = **Electron app**. Session manager + IDE emulator for Claude Code CLI
 | `external-editors.js` / `editor-launcher.js` | Opening a project's changes in the user's editor. JetBrains runs a script inside the open IDE (`ideScript`) and shows its own git diff; VS Code gets a two-file diff; Zed the file at its first change. The pick is per project (`externalEditor` setting), and clicks on changed files follow it |
 | `src/vue/mcp-tools.js` | MCP calls in words: known services (Slack, Gmail, Jira, JetBrains…) get a card like Buddy's, any other server a readable row. A new service is one line in `SERVICES` |
 | `session-plan.js` | Claude's plan cards in the SDK chat, folded from its task tool calls — shared by main (whole transcript) and the renderer (live). Needs `CLAUDE_CODE_ENABLE_TODO_TOOLS`, set in `sdk-session.js` |
+| `turn-changes.js` | The "Changed N files" card under a chat answer: which turns earn one (a finished plan, or 3+ files and 150+ lines) and what they changed, from the transcript's own edit results — not git. Read by `transcript-window.js`, drawn by `ChangesCard.vue` |
 | `todo-due.js` | Due dates on TODO notes: parsing, status, labels, Buddy's agenda — shared by main and the renderer |
 | `session-alerts.js` | When a session is worth a system notification (waiting on you; finished a turn longer than the threshold) |
 | `tray-status.js` | Menu-bar status light (macOS): state from session statuses, icons drawn as bitmaps |

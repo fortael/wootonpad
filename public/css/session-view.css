@@ -1093,6 +1093,28 @@
 /* Where one day ended and the next began. "2 minutes ago" answers how long ago
    one message was; it does not answer where yesterday ended, and a session left
    open for a week is otherwise one unbroken scroll. */
+/* Where a turn was stopped: a mark across the transcript, not a message. */
+.jsonl-stopped {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.jsonl-stopped::before,
+.jsonl-stopped::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border-subtle);
+}
+.jsonl-stopped__label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-2xs);
+  color: var(--text-tertiary);
+}
+.jsonl-stopped .jsonl-when { margin: 0; color: var(--text-disabled); }
+
 .sbx-dayline {
   display: flex;
   align-items: center;

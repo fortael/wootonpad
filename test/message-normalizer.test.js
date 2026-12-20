@@ -158,11 +158,17 @@ test('a system subtype nobody has ever seen is surfaced, not swallowed', () => {
 // so the compiler cannot route them and they would otherwise raise an unknown
 // card per turn. Silencing them is a deliberate, documented exception.
 test('subtypes known only from observation are silent, not unknown', () => {
-  for (const subtype of ['post_turn_summary', 'task_summary', 'bridge_state', 'permission_check_status']) {
+  for (const subtype of ['post_turn_summary', 'task_summary', 'bridge_state', 'permission_check_status', 'session_title_changed', 'vcs_state_changed']) {
     const items = normalize({ type: 'system', subtype, session_id: 's' });
     assert.equal(items[0].kind, 'silent', `${subtype} should not cry wolf`);
     assert.equal(items[0].reason, `undeclared:${subtype}`);
   }
+});
+
+test('an undeclared message that says something is shown as what it says', () => {
+  const [item] = normalize({ type: 'system', subtype: 'model_fallback', content: 'Switched to Sonnet', level: 'warning', session_id: 's' });
+  assert.deepEqual(item, { kind: 'notice', level: 'warn', text: 'Switched to Sonnet' });
+  assert.equal(normalize({ type: 'system', subtype: 'instruction_size_warning', session_id: 's' })[0].kind, 'notice');
 });
 
 // Mod pushes are drawn beside the transcript — see mod-surface.js.

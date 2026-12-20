@@ -38,11 +38,12 @@
       {{ unknownCount }} message{{ unknownCount > 1 ? 's' : '' }} this build does not recognise — expand them above and report what they are.
     </div>
 
-    <!-- Claude's plans: cards in the transcript, as the official client draws
+    <!-- Claude's plans, and what the big turns changed: cards in the transcript, as the official client draws
          them. The transcript is built by hand, so each is teleported into a
          node placePlans keeps in order. -->
-    <Teleport v-for="card in planList" :key="card.id" :to="planNode(card.id)">
-      <PlanCard :session-id="sessionId" :card="card" :render-entries="renderStepWork" :revision="planRevision" />
+    <Teleport v-for="card in cardList" :key="card.id" :to="planNode(card.id)">
+      <ChangesCard v-if="card.kind === 'changes'" :card="card" @review="reviewChanges" />
+      <PlanCard v-else :session-id="sessionId" :card="card" :render-entries="renderStepWork" :revision="planRevision" />
     </Teleport>
 
     <div ref="composerRef" class="sbx-sdk__composer">
@@ -298,6 +299,8 @@ import { lastPromptAt } from '../turn-start.js';
 import ModSurface from './ModSurface.vue';
 import { mcpActivity } from '../mcp-tools.js';
 import PlanCard from './PlanCard.vue';
+import ChangesCard from './ChangesCard.vue';
+import { mergeCards } from '../../../turn-changes.js';
 import RemoteControl from './RemoteControl.vue';
 import { draftText, setDraftText, draftFiles, setDraftFiles, isStrayTyping } from '../drafts.js';
 import { sessionTitle } from '../session-title.js';
@@ -305,7 +308,8 @@ import {
   createPlan, foldEntry, planCards, deserializePlan, stripPlanCalls,
 } from '../../../session-plan.js';
 import { modState, refreshPanes, onModPaneOpened } from '../mod-surface.js';
-import { setSidePanelTab, panelTab } from '../side-panel-tabs.js';
+import { openInChosenEditor } from '../external-editor.js';
+import { setSidePanelTab, panelTab, reviewInSidePanel } from '../side-panel-tabs.js';
 
 const bodyRef = ref(null);
 const rootRef = ref(null);
@@ -504,13 +508,49 @@ async function loadPlan() {
   }
 }
 
+// ── Changed files ─────────────────────────────────────────────────
+//
+// Under a turn that finished a plan or changed a lot, what it changed. Read from
+// the file once the turn is over, never built live — see turn-changes.js.
+
+const changeList = ref([]);
+/** Every card of the transcript, in order. */
+const cardList = computed(() => mergeCards(planList.value, changeList.value));
+
+async function loadChanges() {
+  const id = sessionId.value;
+  // Buddy works in no repository; what it writes is its own memory.
+  if (!id || isManagerChat.value) return;
+  const res = await window.api.sessionChanges(id).catch(() => null);
+  if (sessionId.value === id && res?.ok) changeList.value = res.cards;
+}
+
+/**
+ * A file goes to the editor chosen for its project, else to the side panel. A
+ * deleted one has nothing to open; the pane it is listed in does.
+ */
+let opening = false;
+async function reviewChanges(file) {
+  // A closed IDE takes a while to start; a second click is not a second window.
+  if (opening) return;
+  const path = file && file.status !== 'deleted' ? file.path : '';
+  const roots = [subject.value?.projectPath, ...store.allProjects.map(p => p.projectPath)].filter(Boolean);
+  opening = true;
+  try {
+    if (path && await openInChosenEditor(path, roots)) return;
+  } finally {
+    opening = false;
+  }
+  reviewInSidePanel(path);
+}
+
 const renderStepWork = entries => paintStep(entries, { toolNames, planCallIds });
 
 /** The cards into their places; the unfinished ones become part of the tail. */
 function placePlans() {
   const body = bodyRef.value;
   if (!body) return;
-  const cards = planList.value;
+  const cards = cardList.value;
   for (const [id, node] of planNodes) {
     if (!cards.some(c => c.id === id)) { node.remove(); planNodes.delete(id); }
   }
@@ -522,7 +562,7 @@ function placePlans() {
   }) : [];
 }
 
-watch(planList, () => { placePlans(); stickBottom(); }, { flush: 'post' });
+watch(cardList, () => { placePlans(); stickBottom(); }, { flush: 'post' });
 
 // ── Rendering ─────────────────────────────────────────────────────
 //
@@ -1012,6 +1052,7 @@ function handle(message) {
       refreshContext();
       // The file is flush now; it is the truth the live fold approximates.
       loadPlan();
+      loadChanges();
       // The turn just added marks to the rail — at the very least its own end,
       // and possibly a compact. The rail is drawn from the file.
       loadLandmarks();
@@ -1190,6 +1231,8 @@ async function send() {
   // Behind a running turn it waits, and says so until the CLI takes it up.
   if (busy.value) markQueued(echo.querySelector('.jsonl-user'), uuid);
   append(echo);
+  // What the last turn finished stays with it, above the new prompt.
+  placePlans();
   draft.value = '';
   attachments.value = [];
   busy.value = true;
@@ -2639,6 +2682,7 @@ onMounted(() => {
   Promise.resolve(loadHistory()).then(loadQueued).then(sendQueuedPrompt).then(seedBusyFromTracker);
   loadLandmarks();
   loadPlan();
+  loadChanges();
   loadPending();
   loadModels();
   loadCommands();

@@ -31,3 +31,11 @@ test('no prompt in the window is 0, not a guess', () => {
   assert.equal(lastPromptAt([{ type: 'assistant', timestamp: at('2026-09-22T06:56:42Z'), message: { content: [] } }]), 0);
   assert.equal(lastPromptAt(undefined), 0);
 });
+
+test('the line a stopped turn leaves is told from what the user wrote', async () => {
+  const { isInterruptLine } = await import('../src/vue/turn-start.js');
+  assert.ok(isInterruptLine('[Request interrupted by user]'));
+  assert.ok(isInterruptLine(' [Request interrupted by user for tool use]\n'));
+  assert.ok(!isInterruptLine('Why does it say [Request interrupted by user]?'));
+  assert.ok(!isInterruptLine(undefined));
+});
