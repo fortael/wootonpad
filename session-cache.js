@@ -11,38 +11,31 @@ const sessionGroups = require('./session-groups');
  * Session cache module.
  * Call init(ctx) once with the shared context object.
  */
-let PROJECTS_DIR, accountId, activeSessions, getMainWindow, log;
-// Where the account's group directories live, and how to open one from this
-// host — both account-scoped, so they arrive as functions rather than values:
-// init() runs once per account switch, but a WSL account's translation has to
-// be read per call. See CLAUDE.md on WSL-backed accounts.
-let getGroupsRoot = () => null;
-let groupHostPath = (p) => p;
+let activeSessions, getMainWindow, log;
+// Every account, the selected one first: { id, projectsDir, groupsRoot,
+// hostPath }. The lists show all of them at once, so nothing here is bound to
+// the selected one — and each is read per call, because accounts come and go.
+// `hostPath` opens a path of that account from this host (WSL, see CLAUDE.md).
+let getAccounts = () => [];
 // Directories that hold a session but are not a project the user has: the
 // manager chat's own home. Hidden outright rather than folded.
 let getInternalPaths = () => [];
 let deleteCachedFolder, getCachedByFolder, upsertCachedSessions, deleteCachedSession;
-let deleteSearchFolder, deleteSearchSession, upsertSearchEntries;
+let deleteSearchSession, upsertSearchEntries;
 let setFolderMeta, getFolderMeta, getAllFolderMeta, getAllMeta, getAllCached, getSetting, getMeta, setName, getAllProjectGitCounts;
 
 function init(ctx) {
-  // Switching accounts points this module at another projects directory, and
-  // the fold state of the one it is leaving is dead weight from that moment on.
   foldState.clear();
-  PROJECTS_DIR = ctx.PROJECTS_DIR;
-  accountId = ctx.accountId || 'default';
+  getAccounts = ctx.getAccounts;
   activeSessions = ctx.activeSessions;
   getMainWindow = ctx.getMainWindow;
   log = ctx.log;
-  if (ctx.getGroupsRoot) getGroupsRoot = ctx.getGroupsRoot;
-  if (ctx.groupHostPath) groupHostPath = ctx.groupHostPath;
   if (ctx.getInternalPaths) getInternalPaths = ctx.getInternalPaths;
   // DB functions
   deleteCachedFolder = ctx.db.deleteCachedFolder;
   getCachedByFolder = ctx.db.getCachedByFolder;
   upsertCachedSessions = ctx.db.upsertCachedSessions;
   deleteCachedSession = ctx.db.deleteCachedSession;
-  deleteSearchFolder = ctx.db.deleteSearchFolder;
   deleteSearchSession = ctx.db.deleteSearchSession;
   upsertSearchEntries = ctx.db.upsertSearchEntries;
   setFolderMeta = ctx.db.setFolderMeta;
@@ -54,6 +47,12 @@ function init(ctx) {
   getMeta = ctx.db.getMeta;
   setName = ctx.db.setName;
   getAllProjectGitCounts = ctx.db.getAllProjectGitCounts;
+}
+
+/** One account by id; the selected one when nothing is named. */
+function accountOf(id) {
+  const accounts = getAccounts();
+  return (id && accounts.find(a => a.id === id)) || accounts[0];
 }
 
 // readSessionFile is imported from read-session-file.js (shared with worker)
@@ -73,27 +72,10 @@ function forgetFoldState(filePath) {
   foldState.delete(filePath);
 }
 
-/** Read one folder from filesystem by scanning .jsonl files directly */
-function readFolderFromFilesystem(folder) {
-  const folderPath = path.join(PROJECTS_DIR, folder);
-  const projectPath = deriveProjectPath(folderPath, folder);
-  if (!projectPath) return { projectPath: null, sessions: [] };
-  const sessions = [];
-
-  try {
-    const jsonlFiles = fs.readdirSync(folderPath).filter(f => f.endsWith('.jsonl'));
-    for (const file of jsonlFiles) {
-      const s = readSessionFile(path.join(folderPath, file), folder, projectPath);
-      if (s) sessions.push(s);
-    }
-  } catch {}
-
-  return { projectPath, sessions };
-}
-
-/** Refresh a single folder incrementally: only re-read changed/new .jsonl files */
-function refreshFolder(folder) {
-  const folderPath = path.join(PROJECTS_DIR, folder);
+/** Refresh one account's folder incrementally: only re-read changed/new .jsonl files */
+function refreshFolder(folder, id) {
+  const { id: accountId, projectsDir } = accountOf(id);
+  const folderPath = path.join(projectsDir, folder);
   if (!fs.existsSync(folderPath)) {
     deleteCachedFolder(folder, accountId);
     return;
@@ -225,19 +207,26 @@ function refreshFolder(folder) {
   setFolderMeta(folder, projectPath, getFolderIndexMtimeMs(folderPath));
 }
 
-/** Populate entire cache from filesystem (cold start) */
-function populateCacheFromFilesystem() {
+function projectFolders(projectsDir) {
   try {
-    const folders = fs.readdirSync(PROJECTS_DIR, { withFileTypes: true })
+    return fs.readdirSync(projectsDir, { withFileTypes: true })
       .filter(d => d.isDirectory() && d.name !== '.git')
       .map(d => d.name);
+  } catch { return []; }   // no projects directory yet
+}
 
-    for (const folder of folders) {
-      refreshFolder(folder);
-    }
-  } catch (err) {
-    console.error('Error populating cache:', err);
+/**
+ * Catch up on what an account's sessions did while nobody was watching — the
+ * app was closed. Only changed files are read, and one folder at a time with
+ * the event loop free in between, so a large account does not freeze the start.
+ */
+async function catchUp(id) {
+  for (const folder of projectFolders(accountOf(id).projectsDir)) {
+    try { refreshFolder(folder, id); } catch (err) { log.warn(`[cache] ${folder}: ${err.message}`); }
+    await new Promise(resolve => setImmediate(resolve));
   }
+  scannedAccounts.add(id);
+  notifyRendererProjectsChanged();
 }
 
 /**
@@ -249,34 +238,30 @@ function populateCacheFromFilesystem() {
  * twice meant doing all of this twice for a difference of one `continue`.
  */
 function readProjectsSnapshot() {
-  let dirs = [];
-  try {
-    dirs = fs.readdirSync(PROJECTS_DIR, { withFileTypes: true })
-      .filter(d => d.isDirectory() && d.name !== '.git')
-      .map(d => d.name);
-  } catch { /* no projects directory yet */ }
-
+  const accounts = getAccounts();
   // Read once per snapshot, not once per project row: buildProjectSets() runs
   // two passes over the same snapshot and a group's manifest is the same file
-  // in both. Small directory, so this is a handful of reads on a render that is
-  // already doing a full table scan of the cache.
-  const groupsRoot = getGroupsRoot();
-  const groups = new Map();
-  if (groupsRoot) {
-    for (const group of sessionGroups.listGroups(groupsRoot, groupHostPath)) {
-      groups.set(group.id, group);
-    }
+  // in both. Small directories, so this is a handful of reads on a render that
+  // is already doing a full table scan of the cache.
+  const dirs = [];
+  const groupRoots = [];
+  for (const { projectsDir, groupsRoot, hostPath } of accounts) {
+    for (const name of projectFolders(projectsDir)) dirs.push({ name, projectsDir });
+    if (!groupsRoot) continue;
+    groupRoots.push({
+      root: groupsRoot,
+      groups: new Map(sessionGroups.listGroups(groupsRoot, hostPath).map(g => [g.id, g])),
+    });
   }
 
   return {
     metaMap: getAllMeta(),
-    cachedRows: getAllCached(accountId),
+    cachedRows: accounts.flatMap(a => getAllCached(a.id)),
     global: getSetting('global') || {},
     gitCounts: getAllProjectGitCounts?.() || new Map(),
     folderMeta: getAllFolderMeta(),
     dirs,
-    groupsRoot,
-    groups,
+    groupRoots,
     internalPaths: new Set(getInternalPaths()),
   };
 }
@@ -294,18 +279,23 @@ function readProjectsSnapshot() {
  * Each session carries its own group's manifest, because the sessions in this
  * one entry do not share a project list — the avatars under a group session are
  * that session's group, not the container's.
+ *
+ * One entry for every account's groups: it stands at the selected account's
+ * root, which is where a new one would be made.
  */
 function foldGroups(projectMap, snapshot) {
-  const { groupsRoot, groups } = snapshot;
-  if (!groupsRoot) return;
+  const { groupRoots } = snapshot;
+  if (!groupRoots.length) return;
 
   const sessions = [];
   let modified = null;
 
   for (const [projectPath, proj] of [...projectMap]) {
-    if (!sessionGroups.isGroupPath(groupsRoot, projectPath)) continue;
+    const home = groupRoots.find(g => sessionGroups.isGroupPath(g.root, projectPath));
+    if (!home) continue;
+    const { root, groups } = home;
     projectMap.delete(projectPath);
-    const id = sessionGroups.groupIdFromPath(groupsRoot, projectPath);
+    const id = sessionGroups.groupIdFromPath(root, projectPath);
     const group = (id && groups.get(id)) || null;
     for (const s of proj.sessions) {
       // `groupProjects` is flattened out of the manifest so the renderer can
@@ -319,11 +309,12 @@ function foldGroups(projectMap, snapshot) {
   // created, so hiding the header until a group exists would hide the only
   // way to make one. The renderer decides when an empty one is worth showing.
 
+  const groupsRoot = groupRoots[0].root;
   projectMap.set(groupsRoot, {
     folder: encodeProjectPath(groupsRoot),
     projectPath: groupsRoot,
     isGroupContainer: true,
-    groups: [...groups.values()],
+    groups: groupRoots.flatMap(g => [...g.groups.values()]),
     sessions,
     modified,
   });
@@ -387,10 +378,10 @@ function buildProjectsFromCache(showArchived, snapshot = readProjectsSnapshot())
   // renders are pure DB reads.
   try {
     const { folderMeta, dirs } = snapshot;
-    for (const name of dirs) {
+    for (const { name, projectsDir } of dirs) {
       let projectPath = folderMeta.get(name)?.projectPath;
       if (!projectPath) {
-        projectPath = deriveProjectPath(path.join(PROJECTS_DIR, name), name);
+        projectPath = deriveProjectPath(path.join(projectsDir, name), name);
         if (projectPath) {
           setFolderMeta(name, projectPath, 0);
           // Written back into the snapshot as well, so a second build over the
@@ -505,7 +496,9 @@ function logStatus(text, type) {
 
 // --- Worker-based cache population (non-blocking) ---
 let populatingCache = false;
-// Accounts a full scan has finished for, this run. The cache alone cannot say:
+// One scan at a time; the accounts still waiting for theirs.
+const scanQueue = [];
+// Accounts a scan has finished for, this run. The cache alone cannot say:
 // "populated" there means "holds a session", and an account without one —
 // every new account — would count as never scanned and get an empty list
 // forever, its first project included.
@@ -515,13 +508,25 @@ function hasScanned(id) {
   return scannedAccounts.has(id || 'default');
 }
 
-function populateCacheViaWorker() {
-  if (populatingCache) return;
-  populatingCache = true;
+/** Index accounts from scratch, one after another. */
+function populateCacheViaWorker(ids = getAccounts().map(a => a.id)) {
+  for (const id of ids) if (!scanQueue.includes(id) && populatingCache !== id) scanQueue.push(id);
+  scanNext();
+}
+
+function scanNext() {
+  if (populatingCache || !scanQueue.length) return;
+  const { id: accountId, projectsDir } = accountOf(scanQueue.shift());
+  populatingCache = accountId;
+  const finished = () => {
+    if (populatingCache !== accountId) return;
+    populatingCache = false;
+    scanNext();
+  };
   logStatus('Scanning projects\u2026', 'active');
 
   const worker = new Worker(path.join(__dirname, 'workers', 'scan-projects.js'), {
-    workerData: { projectsDir: PROJECTS_DIR, accountId },
+    workerData: { projectsDir, accountId },
   });
 
   worker.on('message', (msg) => {
@@ -534,7 +539,7 @@ function populateCacheViaWorker() {
     if (!msg.ok) {
       console.error('Worker scan error:', msg.error);
       logStatus('Scan failed: ' + msg.error, 'error');
-      populatingCache = false;
+      finished();
       return;
     }
 
@@ -545,7 +550,6 @@ function populateCacheViaWorker() {
     let sessionCount = 0;
     for (const { folder, projectPath, sessions, indexMtimeMs } of msg.results) {
       deleteCachedFolder(folder, currentAccountId);
-      deleteSearchFolder(folder);
       if (sessions.length > 0) {
         sessionCount += sessions.length;
         upsertCachedSessions(sessions, currentAccountId);
@@ -574,16 +578,16 @@ function populateCacheViaWorker() {
       setFolderMeta(folder, projectPath, indexMtimeMs);
     }
 
-    populatingCache = false;
     scannedAccounts.add(currentAccountId);
     logStatus(`Indexed ${sessionCount} sessions across ${msg.results.length} projects`, 'done');
     notifyRendererProjectsChanged();
+    finished();
   });
 
   worker.on('error', (err) => {
     console.error('Worker error:', err);
     logStatus('Worker error: ' + err.message, 'error');
-    populatingCache = false;
+    finished();
   });
 
   // If the worker exits abnormally (SIGSEGV, OOM, uncaught exception) without
@@ -591,21 +595,18 @@ function populateCacheViaWorker() {
   // Reset the flag here to prevent a permanent lockout where the session list
   // stays empty because populateCacheViaWorker() returns immediately.
   worker.on('exit', (code) => {
-    if (populatingCache) {
-      populatingCache = false;
-      if (code !== 0) {
-        logStatus('Scan worker exited unexpectedly', 'error');
-      }
+    if (populatingCache === accountId && code !== 0) {
+      logStatus('Scan worker exited unexpectedly', 'error');
     }
+    finished();
   });
 }
 
 module.exports = {
   init,
   readSessionFile,
-  readFolderFromFilesystem,
   refreshFolder,
-  populateCacheFromFilesystem,
+  catchUp,
   buildProjectSets,
   notifyRendererProjectsChanged,
   populateCacheViaWorker,

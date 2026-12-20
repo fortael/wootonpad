@@ -30,6 +30,8 @@ const DOING = {
   list_containers: 'Checking containers',
   create_session: 'Starting a session',
   create_group_session: 'Starting a group session',
+  rename_session: 'Renaming a session',
+  move_session_to_group: 'Moving a session to a group',
   send_to_session: 'Messaging a session',
   stop_session: 'Stopping a session',
   archive_session: 'Archiving',

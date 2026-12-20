@@ -52,6 +52,7 @@ const buddyMcp = require('./buddy-mcp');
 const { createGitRefresh, parseNumstat, TICK_MS: GIT_TICK_MS } = require('./git-refresh');
 const externalEditors = require('./external-editors');
 const { createEditorLauncher } = require('./editor-launcher');
+const sessionHandover = require('./session-handover');
 const chatAgent = require('./chat-agent');
 const { toolPolicy, sdkToolRules } = require('./tool-policy');
 const projectFiles = require('./project-files');
@@ -166,6 +167,40 @@ function activeConfigDir() {
   return getActiveAccount().configDir;
 }
 
+// --- Whose session is it ---
+// The lists show every account's sessions, and each goes on belonging to the
+// account whose home holds its transcript: it is read from there and resumed
+// as that login, whichever account is selected. The selected one only decides
+// whose a new session is.
+
+// sessionId → account id, for what this run started: a new session is not in
+// the cache until it has written something.
+const startedAs = new Map();
+
+function sessionAccount(sessionId) {
+  const id = startedAs.get(sessionId) || getCachedSession(sessionId)?.accountId;
+  return (id && getAccounts().find(a => a.id === id)) || getActiveAccount();
+}
+
+function sessionProjectsDir(sessionId) {
+  return getProjectsDir(sessionAccount(sessionId));
+}
+
+/** The account a session is about to run as. */
+function accountToRun(sessionId, projectPath, { isNew, forkFrom, accountId } = {}) {
+  if (accountId) return getAccounts().find(a => a.id === accountId) || getActiveAccount();
+  if (forkFrom) return sessionAccount(forkFrom);
+  if (!isNew) return sessionAccount(sessionId);
+  // A group's folder lives in one account's home, and so do its sessions.
+  return groupAt(projectPath)?.account || getActiveAccount();
+}
+
+/** The selected account first: what is new goes there. */
+function accountsSelectedFirst() {
+  const active = getActiveAccount();
+  return [active, ...getAccounts().filter(a => a.id !== active.id)];
+}
+
 // Plans live next to the sessions they came from, so they follow the account
 // rather than the Windows home.
 function activePlansDir() {
@@ -178,8 +213,40 @@ function activePlansDir() {
 //
 // Canonical, like every other project path: on a WSL account the sessions in
 // it carry the POSIX form, and a UNC root would never match them.
+function groupsRootOf(account) {
+  return canonicalProjectPath(sessionGroups.groupsRoot(account.configDir));
+}
+
 function activeGroupsRoot() {
-  return canonicalProjectPath(sessionGroups.groupsRoot(activeConfigDir()));
+  return groupsRootOf(getActiveAccount());
+}
+
+/** The group a folder is, whichever account it is in: { id, root, account, group }. */
+function groupAt(projectPath) {
+  for (const account of accountsSelectedFirst()) {
+    const root = groupsRootOf(account);
+    const id = sessionGroups.groupIdFromPath(root, projectPath);
+    if (id) return { id, root, account, group: sessionGroups.readGroup(root, id, p => accountHostPath(account, p)) };
+  }
+  return null;
+}
+
+/** Every account's groups, the selected account's first. */
+function allGroups() {
+  return accountsSelectedFirst().flatMap(account =>
+    sessionGroups.listGroups(groupsRootOf(account), p => accountHostPath(account, p))
+      .map(group => ({ ...group, account: account.name })));
+}
+
+/** Ids repeat between accounts, so a group can be named by its folder too. */
+function setGroupProjects(groupId, projects) {
+  const wanted = String(groupId || '');
+  const found = allGroups().find(g => g.dir === wanted) || allGroups().find(g => g.id === wanted);
+  if (!found) return { ok: false, error: `No such group: ${groupId}` };
+  const { root, account } = groupAt(found.dir);
+  const result = sessionGroups.setProjects(root, found.id, projects, p => accountHostPath(account, p));
+  if (result.ok) notifyRendererProjectsChanged();
+  return result;
 }
 
 // The Chat tab's own session lives here. Hidden from the project list: it is
@@ -217,7 +284,18 @@ function accountHostPath(account, p) {
 // session pushing diffs at us — must bind accountHostPath to its own account
 // instead, or an account switch would retarget it mid-session.
 function hostPath(p) {
-  return accountHostPath(getActiveAccount(), p);
+  return accountHostPath(accountOfPath(p), p);
+}
+
+// With every account's projects on screen, a path inside a distribution can
+// come up while a Windows account is selected.
+function accountOfPath(p) {
+  const active = getActiveAccount();
+  if (accountWslDistro(active) || !isPosixAbsolutePath(p)) return active;
+  const inWsl = getAccounts().filter(accountWslDistro);
+  if (inWsl.length < 2) return inWsl[0] || active;
+  const folder = encodeProjectPath(p);
+  return inWsl.find(a => fs.existsSync(path.join(getProjectsDir(a), folder))) || inWsl[0];
 }
 
 // A Windows folder picker returns \\wsl.localhost\<distro>\… for a directory
@@ -234,7 +312,7 @@ function canonicalProjectPath(p) {
 // the working directory via --cd and the command via the distro's own PATH.
 // Returns [file, args, options] for execFile/execFileSync.
 function projectExecFile(argv, cwd, options = {}) {
-  const distro = activeWslDistro();
+  const distro = accountWslDistro(accountOfPath(cwd));
   if (!distro || !isPosixAbsolutePath(cwd)) {
     return [argv[0], argv.slice(1), { ...options, cwd }];
   }
@@ -251,7 +329,10 @@ function projectExecFile(argv, cwd, options = {}) {
 // configDir is the Windows view of a home that is already the default inside
 // the distribution, so exporting it points the CLI at an unresolvable path.
 function activeAccountClaudeEnv() {
-  const account = getActiveAccount();
+  return accountClaudeEnv(getActiveAccount());
+}
+
+function accountClaudeEnv(account) {
   if (accountWslDistro(account) || account.configDir === DEFAULT_CLAUDE_DIR) return {};
   return { CLAUDE_CONFIG_DIR: account.configDir };
 }
@@ -583,8 +664,16 @@ function applyTraySetting() {
 
 // Started on the first session that needs it rather than at app ready: a user
 // who never opens a session never opens a socket.
+/** Which session a tool call came from — session-handover.js. */
+const toolCallers = sessionHandover.createToolCallers();
+
+function onSessionHook(payload) {
+  toolCallers.note(payload);
+  sessionStatus.apply(payload);
+}
+
 function hookServer() {
-  return startHookServer({ log, onEvent: payload => sessionStatus.apply(payload) });
+  return startHookServer({ log, onEvent: payload => onSessionHook(payload) });
 }
 
 // --- Dock badge and attention ---
@@ -790,6 +879,10 @@ ipcMain.on('sdk-dialog-response', (_event, requestId, decision) => {
 });
 
 function startSdkSessionFor(sessionId, projectPath, isNew, sessionOptions) {
+  const account = accountToRun(sessionId, projectPath, {
+    isNew, forkFrom: sessionOptions?.forkFrom, accountId: sessionOptions?.accountId,
+  });
+  startedAs.set(sessionId, account.id);
   return sdkSession.startSdkSession(sessionId, {
     projectPath,
     isNew,
@@ -806,19 +899,24 @@ function startSdkSessionFor(sessionId, projectPath, isNew, sessionOptions) {
     additionalDirectories: sessionOptions?.additionalDirectories || undefined,
     mcpServers: sessionOptions?.mcpServers || undefined,
     systemPrompt: sessionOptions?.systemPrompt || undefined,
-    allowedTools: sessionOptions?.allowedTools || undefined,
+    // A title is the session's own business: an agent naming its work should
+    // not have to stop and ask, unless Settings say it must.
+    allowedTools: [
+      ...(sessionOptions?.allowedTools || []),
+      ...(managerToolPolicy().rename_session === 'auto' ? ['mcp__wooton__rename_session'] : []),
+    ],
     disallowedTools: sessionOptions?.disallowedTools || undefined,
     settings: sessionOptions?.settings || undefined,
     preToolUse: sessionOptions?.preToolUse || undefined,
     // The same account resolution every other spawn path uses, so an SDK
     // session writes its transcript into the folder this account's cache
     // watches rather than the default home.
-    env: activeAccountClaudeEnv(),
+    env: accountClaudeEnv(account),
 
     // Lifecycle events arrive as callbacks here rather than over the HTTP
     // endpoint a PTY session needs, but they are the same payloads feeding the
     // same state machine — see session-status.js.
-    onHook: (id, input) => sessionStatus.apply({ ...input, session_id: id }),
+    onHook: (id, input) => onSessionHook({ ...input, session_id: id }),
 
     // Called when the permission flow falls through to a prompt. The session
     // is blocked on this promise, so the status has to say so — otherwise the
@@ -850,6 +948,7 @@ function startSdkSessionFor(sessionId, projectPath, isNew, sessionOptions) {
     },
 
     onSessionId: (oldId, newId, { cleared = false } = {}) => {
+      startedAs.set(newId, account.id);
       inheritStartedBy(oldId, newId);
       sessionStatus.rekey(oldId, newId);
       sessionAlerts.rekey(oldId, newId);
@@ -868,13 +967,17 @@ function startSdkSessionFor(sessionId, projectPath, isNew, sessionOptions) {
     },
 
     onMessage: (id, message) => {
-      if (message?.type === 'result') recordManagerSpend(id, message);
+      if (message?.type === 'result') {
+        recordManagerSpend(id, message);
+        retireIfHandedOver(id);
+      }
       if (message?.type === 'rate_limit_event') {
-        usageStats.recordRateLimitEvent(getActiveAccount().id, message.rate_limit_info);
+        usageStats.recordRateLimitEvent(account.id, message.rate_limit_info);
       }
       usageStats.noteActivity();
       if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('sdk-message', id, message);
+        // Whose limits a `rate_limit_event` is about depends on the account.
+        mainWindow.webContents.send('sdk-message', id, message, account.id);
       }
     },
 
@@ -1152,32 +1255,36 @@ const { deriveProjectPath } = require('./derive-project-path');
 // Session cache → session-cache.js
 const sessionCache = require('./session-cache');
 
-function initSessionCache() {
-  const account = getActiveAccount();
-  sessionCache.init({
-    PROJECTS_DIR: getProjectsDir(account),
-    accountId: account.id,
-    activeSessions,
-    getMainWindow: () => mainWindow,
-    log,
+/** The shape session-cache.js and the watchers work with. */
+function cacheAccount(account) {
+  return {
+    id: account.id,
+    projectsDir: getProjectsDir(account),
     // Group directories are folded into one "Grouped sessions" entry rather
-    // than listed one per group, and the manager chat's own home is not listed
-    // at all — see session-groups.js.
-    getGroupsRoot: () => activeGroupsRoot(),
-    groupHostPath: (p) => accountHostPath(account, p),
-    // Both spellings: a WSL account's transcripts may carry the POSIX one.
-    getInternalPaths: () => [...new Set([activeChatDir(), canonicalProjectPath(activeChatDir())])],
-    db: {
-      deleteCachedFolder, getCachedByFolder, upsertCachedSessions, deleteCachedSession,
-      deleteSearchFolder, deleteSearchSession, upsertSearchEntries,
-      setFolderMeta, getFolderMeta, getAllFolderMeta, getAllMeta, getAllCached, getSetting, getMeta, setName, getAllProjectGitCounts,
-    },
-  });
+    // than listed one per group — see session-groups.js.
+    groupsRoot: groupsRootOf(account),
+    hostPath: p => accountHostPath(account, p),
+  };
 }
 
-initSessionCache();
-const { readSessionFile, readFolderFromFilesystem, refreshFolder, populateCacheFromFilesystem,
-        buildProjectSets, notifyRendererProjectsChanged, populateCacheViaWorker, hasScanned } = sessionCache;
+sessionCache.init({
+  getAccounts: () => accountsSelectedFirst().map(cacheAccount),
+  activeSessions,
+  getMainWindow: () => mainWindow,
+  log,
+  // The manager chats' own homes are not listed at all. Both spellings: a
+  // WSL account's transcripts may carry the POSIX one.
+  getInternalPaths: () => [...new Set(getAccounts().flatMap((a) => {
+    const chat = path.join(a.configDir, 'wooton-chat');
+    return [chat, canonicalProjectPath(chat)];
+  }))],
+  db: {
+    deleteCachedFolder, getCachedByFolder, upsertCachedSessions, deleteCachedSession,
+    deleteSearchSession, upsertSearchEntries,
+    setFolderMeta, getFolderMeta, getAllFolderMeta, getAllMeta, getAllCached, getSetting, getMeta, setName, getAllProjectGitCounts,
+  },
+});
+const { refreshFolder, catchUp, buildProjectSets, notifyRendererProjectsChanged, populateCacheViaWorker, hasScanned } = sessionCache;
 
 
 // --- IPC: browse-folder ---
@@ -1244,7 +1351,7 @@ function addProject(rawProjectPath, { notify = true } = {}) {
     // fake "New project" session to make it visible was the app lying to
     // itself. buildProjectsFromCache() lists empty project directories on
     // their own.
-    refreshFolder(folder);
+    refreshFolder(folder, account.id);
 
     if (notify) notifyRendererProjectsChanged();
     // Kick off du -sk once on add; subsequent refreshes use the long random TTL
@@ -1281,7 +1388,7 @@ function projectCandidates(dir) {
 }
 
 const isKnownProject = (projectPath) =>
-  fs.existsSync(path.join(activeProjectsDir(), encodeProjectPath(projectPath)));
+  getAccounts().some(a => fs.existsSync(path.join(getProjectsDir(a), encodeProjectPath(projectPath))));
 
 ipcMain.handle('add-projects-in-folder', (_event, rawDir) => {
   const dir = canonicalProjectPath(String(rawDir || '').trim());
@@ -1337,7 +1444,7 @@ ipcMain.handle('remove-project', (_event, projectPath) => {
 
     // Clean up DB cache and search index for this folder
     const folder = encodeProjectPath(projectPath);
-    deleteCachedFolder(folder);
+    for (const account of getAccounts()) deleteCachedFolder(folder, account.id);
     deleteSearchFolder(folder);
     deleteSetting('project:' + projectPath);
     deleteProjectMeta(projectPath);
@@ -1606,10 +1713,8 @@ function sessionProjectPaths(sessionId) {
     || sdkSession.sdkProjectPath(sessionId)
     || getCachedSession(sessionId)?.projectPath;
   if (!projectPath) return [];
-  const root = activeGroupsRoot();
-  const groupId = sessionGroups.groupIdFromPath(root, projectPath);
-  if (!groupId) return [projectPath];
-  return sessionGroups.readGroup(root, groupId, hostPath)?.projects || [];
+  const inGroup = groupAt(projectPath);
+  return inGroup ? inGroup.group?.projects || [] : [projectPath];
 }
 
 /**
@@ -2110,7 +2215,7 @@ function sessionTranscriptTail(sessionId, limit = BOARD_SUMMARY_MAX_PER_SESSION)
   if (!folder) return '';
   let content;
   try {
-    content = fs.readFileSync(path.join(activeProjectsDir(), folder, sessionId + '.jsonl'), 'utf-8');
+    content = fs.readFileSync(path.join(sessionProjectsDir(sessionId), folder, sessionId + '.jsonl'), 'utf-8');
   } catch { return ''; }
   const lines = content.split('\n');
   const turns = [];
@@ -2518,33 +2623,29 @@ ipcMain.handle('unwatch-file', (_event, filePath) => {
  * project: a folder under `projects/` and its folder meta, so the first session
  * started in it resolves to the right path before it has written anything.
  */
-function createSessionGroup({ projects, name } = {}) {
+function createSessionGroup({ projects, name } = {}, account = getActiveAccount()) {
   const canonical = (projects || []).map(p => canonicalProjectPath(String(p || '').trim())).filter(Boolean);
   const missing = canonical.filter(p => !fs.existsSync(hostPath(p)));
   if (missing.length) return { ok: false, error: `Not found: ${missing.join(', ')}` };
 
-  const result = sessionGroups.createGroup(activeGroupsRoot(), { projects: canonical, name }, hostPath);
+  const result = sessionGroups.createGroup(groupsRootOf(account), { projects: canonical, name }, hostPath);
   if (!result.ok) return result;
 
   const folder = encodeProjectPath(result.group.dir);
-  try { fs.mkdirSync(path.join(activeProjectsDir(), folder), { recursive: true }); } catch {}
+  try { fs.mkdirSync(path.join(getProjectsDir(account), folder), { recursive: true }); } catch {}
   setFolderMeta(folder, result.group.dir, 0);
   log.info(`[groups] created ${result.group.id} projects=${canonical.length}`);
   return result;
 }
 
-ipcMain.handle('list-session-groups', () => sessionGroups.listGroups(activeGroupsRoot(), hostPath));
+ipcMain.handle('list-session-groups', () => allGroups());
 
 ipcMain.handle('get-session-group', (_event, groupId) =>
-  sessionGroups.readGroup(activeGroupsRoot(), groupId, hostPath));
+  allGroups().find(g => g.id === groupId) || null);
 
 ipcMain.handle('create-session-group', (_event, options) => createSessionGroup(options));
 
-ipcMain.handle('set-group-projects', (_event, groupId, projects) => {
-  const result = sessionGroups.setProjects(activeGroupsRoot(), groupId, projects, hostPath);
-  if (result.ok) notifyRendererProjectsChanged();
-  return result;
-});
+ipcMain.handle('set-group-projects', (_event, groupId, projects) => setGroupProjects(groupId, projects));
 
 // --- Manager chat ---
 // The Chat tab's assistant reaches the workspace through wooton-mcp.js, which
@@ -2581,6 +2682,9 @@ function managerStatus(sessionId, live, statuses) {
 /** Every session in the tree, flattened, with what the assistant needs of it. */
 function managerSessions() {
   const { all } = buildProjectSets();
+  // Named only when there is more than one to tell apart.
+  const accounts = getAccounts();
+  const accountNames = new Map(accounts.length > 1 ? accounts.map(a => [a.id, a.name]) : []);
   const live = liveSessionIds();
   const statuses = new Map(sessionStatus.all().map(s => [s.sessionId, s]));
   const out = [];
@@ -2603,6 +2707,7 @@ function managerSessions() {
         startedByBuddy: s.startedBy === 'buddy',
         firstPrompt: s.firstPrompt || '',
         group,
+        account: accountNames.get(s.accountId) || null,
       });
     }
   }
@@ -2631,7 +2736,7 @@ function recordText(entry) {
 function transcriptTail(sessionId, limit = 20) {
   const folder = getCachedFolder(sessionId);
   if (!folder) return [];
-  const jsonlPath = path.join(activeProjectsDir(), folder, sessionId + '.jsonl');
+  const jsonlPath = path.join(sessionProjectsDir(sessionId), folder, sessionId + '.jsonl');
   let window;
   try { window = readTranscriptWindow(jsonlPath, { limit: Math.max(limit * 8, 60) }); } catch { return []; }
   const messages = [];
@@ -2645,7 +2750,7 @@ function transcriptTail(sessionId, limit = 20) {
 /** The transcript file of a cached session, or null. */
 function sessionTranscriptPath(sessionId) {
   const folder = getCachedFolder(sessionId);
-  return folder ? path.join(activeProjectsDir(), folder, sessionId + '.jsonl') : null;
+  return folder ? path.join(sessionProjectsDir(sessionId), folder, sessionId + '.jsonl') : null;
 }
 
 /** managerSessions() narrowed the way list/read/search tools all narrow it. */
@@ -2781,40 +2886,136 @@ function effectiveSettingsFor(projectPath) {
  * can put the row in the sidebar — it is not switched to it, because the user
  * is in the middle of a conversation with the assistant that started it.
  */
-async function startManagedSession(projectPath, { prompt, name } = {}) {
-  const sessionId = require('crypto').randomUUID();
-  const effective = effectiveSettingsFor(projectPath);
+async function startManagedSession(projectPath, { prompt, name, accountId, continues = null } = {}) {
+  // `continues` is a session moved here: { sessionId, from, projectPath, model }, its transcript
+  // already in place, so it is resumed rather than begun.
+  const sessionId = continues?.sessionId || require('crypto').randomUUID();
+  // A group made this moment has no settings of its own; a session moved into
+  // it goes on with those of the project it came from.
+  const effective = effectiveSettingsFor(continues?.projectPath || projectPath);
   const options = {
     mode: 'sdk',
     permissionMode: effective.dangerouslySkipPermissions ? undefined : (effective.permissionMode || undefined),
     dangerouslySkipPermissions: !!effective.dangerouslySkipPermissions,
-    model: effective.model || undefined,
+    // Settings may name a variant of the same model (`…[1m]`), which the
+    // transcript does not; that one is the fuller answer.
+    model: (continues?.model && !effective.model?.startsWith(continues.model) ? continues.model : effective.model) || undefined,
     effort: effective.effort || undefined,
+    accountId,
   };
-  const groupId = sessionGroups.groupIdFromPath(activeGroupsRoot(), projectPath);
-  const group = groupId ? sessionGroups.readGroup(activeGroupsRoot(), groupId, hostPath) : null;
+  const inGroup = groupAt(projectPath);
+  const group = inGroup?.group || null;
   if (group) {
     options.additionalDirectories = group.projects.filter(p => fs.existsSync(hostPath(p)));
   }
 
-  const result = await startSdkSessionFor(sessionId, projectPath, true, options);
+  const result = await startSdkSessionFor(sessionId, projectPath, !continues, options);
   if (!result.ok) return result;
   // Marked before the first prompt, so no sidebar build sees it unmarked.
-  setStartedBy(sessionId, 'buddy');
+  if (continues) inheritStartedBy(continues.from, sessionId);
+  else setStartedBy(sessionId, 'buddy');
   if (name) setName(sessionId, name);
   if (prompt && String(prompt).trim()) sdkSession.sendSdkInput(sessionId, String(prompt));
 
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('external-session-started', {
       sessionId, projectPath, name: name || null, prompt: prompt || '', mode: 'sdk',
-      startedBy: 'buddy',
+      startedBy: continues ? getMeta(sessionId)?.startedBy || null : 'buddy',
+      continues: continues?.from || null,
       // A group session's row belongs under the one "Grouped sessions" entry,
       // and draws its avatars from the manifest — see foldGroups.
       group, groupsRoot: group ? activeGroupsRoot() : null,
+      accountId: sessionAccount(sessionId).id,
     });
   }
   log.info(`[chat] started session ${sessionId} in ${projectPath}`);
   return { ok: true, sessionId };
+}
+
+// Moved sessions whose last turn is still being written.
+const handedOver = new Set();
+
+/** The turn that moved a session has ended: nothing is left for its process. */
+function retireIfHandedOver(sessionId) {
+  if (!handedOver.delete(sessionId)) return;
+  denyPending(sessionId, 'The session moved to a group');
+  sessionStatus.remove(sessionId);
+  sdkSession.stopSdkSession(sessionId);
+}
+
+/**
+ * A session carried on as a group session: a group over `projects`, a copy of
+ * the conversation in its folder, and the original put away. The original's
+ * account keeps it — that is the login its history belongs to.
+ */
+async function moveSessionToGroup({ sessionId, projects, prompt, name, toolUseId }) {
+  const source = sessionTranscriptPath(sessionId);
+  if (!source) return { ok: false, error: `No transcript for session ${sessionId} yet` };
+  if (!toolUseId && sessionStatus.get(sessionId)?.state === 'running') {
+    return { ok: false, error: 'That session is in the middle of a turn — wait for it to finish' };
+  }
+  const cached = getCachedSession(sessionId);
+  const already = groupAt(cached?.projectPath);
+  if (already) {
+    return { ok: false, error: `It is a group session already (${already.id}). set_group_projects changes its projects; they open on the next resume.` };
+  }
+
+  const account = sessionAccount(sessionId);
+  const title = String(name || '').trim() || sessionTitle({ ...cached, name: getMeta(sessionId)?.name });
+  const created = createSessionGroup({ projects, name: title }, account);
+  if (!created.ok) return created;
+  const { group } = created;
+
+  const newId = require('crypto').randomUUID();
+  let model = null;
+  try {
+    const text = sessionHandover.carryTranscript(fs.readFileSync(source, 'utf8'), {
+      from: sessionId, to: newId, cwd: group.dir, toolUseId,
+    });
+    model = sessionHandover.lastModel(text);
+    if (!text) return { ok: false, error: 'There is no conversation to move yet — start a group session instead' };
+    fs.writeFileSync(path.join(getProjectsDir(account), encodeProjectPath(group.dir), `${newId}.jsonl`), text);
+  } catch (err) {
+    return { ok: false, error: `Could not copy the conversation: ${err.message}` };
+  }
+  refreshFolder(encodeProjectPath(group.dir), account.id);
+
+  const started = await startManagedSession(group.dir, {
+    prompt: sessionHandover.handoverPrompt(group.projects, prompt),
+    name: title, accountId: account.id, continues: { sessionId: newId, from: sessionId, projectPath: cached?.projectPath, model },
+  });
+  if (!started.ok) return started;
+
+  setArchived(sessionId, 1);
+  if (sdkSession.isSdkSession(sessionId)) {
+    handedOver.add(sessionId);
+    if (!toolUseId) retireIfHandedOver(sessionId);
+  }
+  notifyRendererProjectsChanged();
+  log.info(`[groups] session ${sessionId} moved to ${group.id} as ${newId}`);
+  return { ok: true, sessionId: newId, groupId: group.id, projects: group.projects };
+}
+
+/** A new title, or the automatic one back. */
+function renameSession(sessionId, name) {
+  setName(sessionId, name || null);
+  // Search finds it by the new name too.
+  const summary = getCachedSession(sessionId)?.summary || '';
+  updateSearchTitle(sessionId, 'session', (name ? name + ' ' : '') + summary);
+  return { name: name || null };
+}
+
+/** The session a wooton tool is being called from, or null. */
+async function callerSession(toolUseId) {
+  if (!toolUseId) return null;
+  let id = toolCallers.find(toolUseId);
+  // Not one of ours: its transcript names the call, a moment after making it.
+  for (let i = 0; !id && i < 4; i++) {
+    if (i) await new Promise(r => setTimeout(r, 400));
+    id = sessionHandover.findCallerInTranscripts(getAccounts().map(getProjectsDir), toolUseId);
+  }
+  // Buddy manages sessions; its own conversation is not one to rename or move.
+  return id === chatAgent.current().sessionId ? null : id;
 }
 
 /**
@@ -2830,7 +3031,7 @@ function knownProjectRoot(projectPath) {
   for (const p of all) {
     if (!p.isGroupContainer && p.projectPath === wanted) return wanted;
   }
-  for (const g of sessionGroups.listGroups(activeGroupsRoot(), hostPath)) {
+  for (const g of allGroups()) {
     if (g.dir === wanted) return wanted;
   }
   return null;
@@ -2877,14 +3078,13 @@ wootonMcp.configure({
   },
 
   listSessions: ({ projectPath, limit, activeOnly, sinceMs, includeArchived, archivedOnly, groupsOnly, buddyOnly } = {}) => {
-    const root = activeGroupsRoot();
     let sessions = managerSessions();
     if (projectPath) sessions = sessions.filter(s => s.projectPath === projectPath
       || (s.group?.projects || []).includes(projectPath));
     if (archivedOnly) sessions = sessions.filter(s => s.archived);
     else if (!includeArchived) sessions = sessions.filter(s => !s.archived);
     if (activeOnly) sessions = sessions.filter(s => s.running);
-    if (groupsOnly) sessions = sessions.filter(s => sessionGroups.isGroupPath(root, s.projectPath));
+    if (groupsOnly) sessions = sessions.filter(s => s.group);
     if (buddyOnly) sessions = sessions.filter(s => s.startedByBuddy);
     if (sinceMs) sessions = sessions.filter(s => new Date(s.modified).getTime() >= sinceMs);
     return sessions.slice(0, limit || 20);
@@ -3031,6 +3231,18 @@ wootonMcp.configure({
     };
   },
 
+  callerSession,
+  moveSessionToGroup,
+
+  renameSession: (sessionId, name) => {
+    if (!getCachedFolder(sessionId) && !liveSessionIds().has(sessionId)) {
+      return { ok: false, error: `No such session: ${sessionId}` };
+    }
+    renameSession(sessionId, name);
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('session-renamed', sessionId, name || null);
+    return { ok: true };
+  },
+
   stopSession: async (sessionId) => {
     if (sdkSession.isSdkSession(sessionId)) {
       denyPending(sessionId, 'The session was stopped');
@@ -3056,7 +3268,7 @@ wootonMcp.configure({
     if (liveSessionIds().has(sessionId)) return { ok: false, error: 'That session is running — stop it first' };
     const folder = getCachedFolder(sessionId);
     if (!folder) return { ok: false, error: `No such session: ${sessionId}` };
-    const jsonlPath = path.join(activeProjectsDir(), folder, sessionId + '.jsonl');
+    const jsonlPath = path.join(sessionProjectsDir(sessionId), folder, sessionId + '.jsonl');
     try { fs.unlinkSync(jsonlPath); } catch (err) { if (err.code !== 'ENOENT') return { ok: false, error: err.message }; }
     forgetTranscript(jsonlPath);
     deleteCachedSession(sessionId);
@@ -3077,13 +3289,9 @@ wootonMcp.configure({
     return { ok: true };
   },
 
-  listGroups: () => sessionGroups.listGroups(activeGroupsRoot(), hostPath),
+  listGroups: () => allGroups(),
 
-  setGroupProjects: (groupId, projects) => {
-    const result = sessionGroups.setProjects(activeGroupsRoot(), groupId, projects, hostPath);
-    if (result.ok) notifyRendererProjectsChanged();
-    return result;
-  },
+  setGroupProjects,
 
   projectGitStatus: (projectPath) => {
     if (!projectPath || !fs.existsSync(hostPath(projectPath))) return { error: `No such project: ${projectPath}` };
@@ -3387,6 +3595,7 @@ async function ensureManagerChat() {
 
   const result = await startSdkSessionFor(chat.sessionId, chat.projectPath, chat.isNew, {
     mode: 'sdk',
+    accountId: getActiveAccount().id,
     permissionMode: MANAGER_PERMISSION_MODE,
     model,
     mcpServers: { wooton: await wootonMcp.wootonMcpServer() },
@@ -3539,13 +3748,10 @@ ipcMain.handle('get-project-sets', () => {
   try {
     // Once scanned this run, an account's list is whatever the cache holds —
     // nothing at all, for one with no sessions yet.
-    const id = getActiveAccount().id;
-    const needsPopulate = !hasScanned(id) && (!isCachePopulated(id) || !isSearchIndexPopulated());
-
-    if (needsPopulate) {
-      populateCacheViaWorker();
-      return { visible: [], all: [] };
-    }
+    const searchable = isSearchIndexPopulated();
+    const unscanned = getAccounts().map(a => a.id)
+      .filter(id => !hasScanned(id) && (!isCachePopulated(id) || !searchable));
+    if (unscanned.length) populateCacheViaWorker(unscanned);
 
     return buildProjectSets();
   } catch (err) {
@@ -4033,6 +4239,7 @@ ipcMain.handle('create-account', (_event, name) => {
   const account = { id, name, configDir };
   const existing = getAccounts();
   setSetting('accounts', [...existing, account]);
+  watchAccount(account);
   return account;
 });
 
@@ -4059,6 +4266,7 @@ ipcMain.handle('create-wsl-account', async (_event, distro, name) => {
     wslHome: probe.home,
   };
   setSetting('accounts', [...getAccounts(), account]);
+  watchAccount(account);
   return account;
 });
 
@@ -4072,6 +4280,8 @@ ipcMain.handle('delete-account', (_event, id) => {
   if (id === 'default') return { ok: false };
   const updated = getAccounts().filter(a => a.id !== id);
   setSetting('accounts', updated);
+  unwatchAccount(id);
+  notifyRendererProjectsChanged();
   return { ok: true };
 });
 
@@ -4086,15 +4296,9 @@ ipcMain.handle('set-active-account-id', (_event, accountId) => {
   global.activeAccountId = accountId;
   setSetting('global', global);
 
-  // Re-init session cache for new account and trigger re-scan. Fork/plan-accept
-  // detection holds its own copy of the projects directory, so it has to be
-  // re-pointed too — otherwise it keeps watching the previous account's folder.
-  initSessionCache();
-  require('./session-transitions').init({
-    PROJECTS_DIR: activeProjectsDir(), activeSessions, getMainWindow: () => mainWindow, log, rekeyMcpServer,
-  });
-  restartProjectsWatcher();
-  populateCacheViaWorker();
+  // Every account's sessions are already listed; what changes is whose the
+  // next one will be, and which account's plans, notes and limits are shown.
+  notifyRendererProjectsChanged();
   return { ok: true };
 });
 
@@ -4965,19 +5169,14 @@ ipcMain.handle('toggle-star', (_event, sessionId) => {
 
 // --- IPC: rename-session ---
 ipcMain.handle('rename-session', (_event, sessionId, name) => {
-  setName(sessionId, name || null);
-  // Update search index title to include the new name
-  const cached = getCachedSession(sessionId);
-  const summary = cached?.summary || '';
-  updateSearchTitle(sessionId, 'session', (name ? name + ' ' : '') + summary);
-  return { name: name || null };
+  return renameSession(sessionId, name);
 });
 
 // --- IPC: archive-session ---
 ipcMain.handle('read-session-jsonl', (_event, sessionId) => {
   const folder = getCachedFolder(sessionId);
   if (!folder) return { error: 'Session not found in cache' };
-  const jsonlPath = path.join(activeProjectsDir(), folder, sessionId + '.jsonl');
+  const jsonlPath = path.join(sessionProjectsDir(sessionId), folder, sessionId + '.jsonl');
   try {
     const content = fs.readFileSync(jsonlPath, 'utf-8');
     const entries = [];
@@ -4998,7 +5197,7 @@ ipcMain.handle('read-session-jsonl', (_event, sessionId) => {
 function sessionTranscriptPaths(sessionId) {
   const folder = getCachedFolder(sessionId);
   if (!folder) return null;
-  const base = path.join(activeProjectsDir(), folder);
+  const base = path.join(sessionProjectsDir(sessionId), folder);
   return { sessionDir: path.join(base, sessionId), parentPath: path.join(base, sessionId + '.jsonl') };
 }
 
@@ -5113,7 +5312,7 @@ ipcMain.handle('read-subagent-jsonl', (_event, sessionId, agentId) => {
 ipcMain.handle('read-session-transcript', (_event, sessionId, opts) => {
   const folder = getCachedFolder(sessionId);
   if (!folder) return { error: 'Session not found in cache' };
-  const jsonlPath = path.join(activeProjectsDir(), folder, sessionId + '.jsonl');
+  const jsonlPath = path.join(sessionProjectsDir(sessionId), folder, sessionId + '.jsonl');
   try {
     return readTranscriptWindow(jsonlPath, {
       before: opts?.before ?? null,
@@ -5132,7 +5331,7 @@ ipcMain.handle('read-session-transcript', (_event, sessionId, opts) => {
 ipcMain.handle('session-record-at', (_event, sessionId, ms) => {
   const folder = getCachedFolder(sessionId);
   if (!folder) return { ok: false, index: 0, total: 0 };
-  const jsonlPath = path.join(activeProjectsDir(), folder, sessionId + '.jsonl');
+  const jsonlPath = path.join(sessionProjectsDir(sessionId), folder, sessionId + '.jsonl');
   try {
     return { ok: true, ...recordIndexAtTime(jsonlPath, Number(ms)) };
   } catch {
@@ -5147,7 +5346,7 @@ ipcMain.handle('session-record-at', (_event, sessionId, ms) => {
 ipcMain.handle('session-landmarks', (_event, sessionId) => {
   const folder = getCachedFolder(sessionId);
   if (!folder) return { ok: false, total: 0, marks: [] };
-  const jsonlPath = path.join(activeProjectsDir(), folder, sessionId + '.jsonl');
+  const jsonlPath = path.join(sessionProjectsDir(sessionId), folder, sessionId + '.jsonl');
   try {
     return { ok: true, ...readSessionLandmarks(jsonlPath) };
   } catch {
@@ -5162,7 +5361,7 @@ ipcMain.handle('session-landmarks', (_event, sessionId) => {
 ipcMain.handle('session-plan', (_event, sessionId) => {
   const folder = getCachedFolder(sessionId);
   if (!folder) return { ok: false };
-  const jsonlPath = path.join(activeProjectsDir(), folder, sessionId + '.jsonl');
+  const jsonlPath = path.join(sessionProjectsDir(sessionId), folder, sessionId + '.jsonl');
   try {
     return { ok: true, plan: readSessionPlan(jsonlPath) };
   } catch {
@@ -5176,7 +5375,7 @@ ipcMain.handle('session-plan', (_event, sessionId) => {
 ipcMain.handle('session-plan-step', (_event, sessionId, planId, stepKey) => {
   const folder = getCachedFolder(sessionId);
   if (!folder) return { ok: false };
-  const jsonlPath = path.join(activeProjectsDir(), folder, sessionId + '.jsonl');
+  const jsonlPath = path.join(sessionProjectsDir(sessionId), folder, sessionId + '.jsonl');
   try {
     return { ok: true, ...readPlanStep(jsonlPath, planId, stepKey) };
   } catch (err) {
@@ -5201,9 +5400,9 @@ ipcMain.handle('get-session-meta', (_event, sessionId) => {
   // first turn yet is not in the index, and saying so in the index's own
   // vocabulary reads like corruption.
   if (!folder) return { ok: false, error: 'No transcript yet — this session has not written its first turn.' };
-  // activeProjectsDir() is already the host's view of the account's home — for
+  // sessionProjectsDir() is already the host's view of the account's home — for
   // a WSL account, the UNC path. Same composition read-session-jsonl uses.
-  const jsonlPath = path.join(activeProjectsDir(), folder, sessionId + '.jsonl');
+  const jsonlPath = path.join(sessionProjectsDir(sessionId), folder, sessionId + '.jsonl');
   let content, stat;
   try {
     stat = fs.statSync(jsonlPath);
@@ -5325,7 +5524,7 @@ ipcMain.handle('delete-session', async (_event, sessionId, projectPath) => {
     await new Promise(r => setTimeout(r, 150));
   }
 
-  const jsonlPath = folder ? path.join(activeProjectsDir(), folder, sessionId + '.jsonl') : null;
+  const jsonlPath = folder ? path.join(sessionProjectsDir(sessionId), folder, sessionId + '.jsonl') : null;
   if (jsonlPath) {
     try {
       fs.unlinkSync(jsonlPath);
@@ -5363,15 +5562,15 @@ ipcMain.handle('open-terminal', async (_event, sessionId, projectPath, isNew, se
   // forced onto the SDK it is handed to the CLI as a session whose id is not a
   // UUID, and the CLI refuses it.
   const isShell = sessionOptions?.type === 'terminal' || !!sessionOptions?.ephemeral;
-  const groupId = isShell ? null : sessionGroups.groupIdFromPath(activeGroupsRoot(), projectPath);
+  const inGroup = isShell ? null : groupAt(projectPath);
 
   // The settings' model and effort, for any chat whose caller did not choose.
   // Several doors lead here — the + menu, "New session with config…", a group
   // session, a resume — and only some of them put the settings in the options;
   // the rest started on the SDK's own default whatever Settings said.
   if (!isShell) sessionOptions = withSettingsDefaults(projectPath, sessionOptions);
-  if (groupId) {
-    const group = sessionGroups.readGroup(activeGroupsRoot(), groupId, hostPath);
+  if (inGroup) {
+    const { group } = inGroup;
     const options = {
       ...sessionOptions,
       mode: 'sdk',
@@ -5442,8 +5641,13 @@ ipcMain.handle('open-terminal', async (_event, sessionId, projectPath, isNew, se
     if (project.shellProfile !== undefined && project.shellProfile !== null) profileId = project.shellProfile;
     return profileId;
   })();
-  const activeAccount = getActiveAccount();
-  const accountDistro = accountWslDistro(activeAccount);
+  // The account this session belongs to, not necessarily the selected one. A
+  // plain shell belongs to its folder.
+  const account = isPlainTerminal
+    ? accountOfPath(projectPath)
+    : accountToRun(sessionId, projectPath, { isNew, forkFrom: sessionOptions?.forkFrom, accountId: sessionOptions?.accountId });
+  if (!isPlainTerminal) startedAs.set(sessionId, account.id);
+  const accountDistro = accountWslDistro(account);
 
   // A WSL-backed account holds both Claude and the projects inside the
   // distribution, so its sessions must run there whatever shell the settings
@@ -5474,7 +5678,7 @@ ipcMain.handle('open-terminal', async (_event, sessionId, projectPath, isNew, se
   if (!isPlainTerminal) {
     // Snapshot existing .jsonl files before spawning (for new session + fork/plan detection)
     projectFolder = encodeProjectPath(projectPath);
-    const claudeProjectDir = path.join(getProjectsDir(activeAccount), projectFolder);
+    const claudeProjectDir = path.join(getProjectsDir(account), projectFolder);
     if (fs.existsSync(claudeProjectDir)) {
       try {
         knownJsonlFiles = new Set(
@@ -5626,7 +5830,7 @@ ipcMain.handle('open-terminal', async (_event, sessionId, projectPath, isNew, se
             // Bound to the account this session was launched under: the session
             // keeps running across an account switch, and a diff arriving after
             // one must still resolve against its own distribution.
-            hostPath: (p) => accountHostPath(activeAccount, p),
+            hostPath: (p) => accountHostPath(account, p),
           });
           claudeCmd += ' --ide';
         } catch (err) {
@@ -5643,8 +5847,8 @@ ipcMain.handle('open-terminal', async (_event, sessionId, projectPath, isNew, se
       // distribution — meaningless as CLAUDE_CONFIG_DIR there, where that home
       // is already the default. Setting it would point Claude at a path it
       // cannot resolve.
-      if (activeAccount.id !== 'default' && !accountWslDistro(activeAccount)) {
-        ptyEnv.CLAUDE_CONFIG_DIR = activeAccount.configDir;
+      if (account.id !== 'default' && !accountWslDistro(account)) {
+        ptyEnv.CLAUDE_CONFIG_DIR = account.configDir;
       }
       if (mcpServer) {
         ptyEnv.CLAUDE_CODE_SSE_PORT = String(mcpServer.port);
@@ -5681,7 +5885,7 @@ ipcMain.handle('open-terminal', async (_event, sessionId, projectPath, isNew, se
   const session = {
     pty: ptyProcess, rendererAttached: true, exited: false,
     outputBuffer: [], outputBufferSize: 0, altScreen: false,
-    projectPath, firstResize: true,
+    projectPath, accountId: account.id, firstResize: true,
     projectFolder, knownJsonlFiles, sessionSlug,
     isPlainTerminal, isEphemeral, ephemeralSlot, forkFrom: sessionOptions?.forkFrom || null,
     mcpServer, _openedAt: Date.now(),
@@ -5870,8 +6074,8 @@ ipcMain.handle('sdk-commands', (_event, sessionId) => sdkSession.listSdkCommands
 // fetch keeps the last good list; with none, the picker is the SDK's alone.
 const apiModelsCache = new Map();
 const API_MODELS_TTL_MS = 3600 * 1000;
-async function accountApiModels() {
-  const dir = activeConfigDir();
+async function accountApiModels(account = getActiveAccount()) {
+  const dir = account.configDir;
   const cached = apiModelsCache.get(dir);
   if (cached && Date.now() - cached.at < API_MODELS_TTL_MS) return cached.models;
   const models = await fetchModels(dir);
@@ -5885,7 +6089,7 @@ async function accountApiModels() {
 ipcMain.handle('sdk-models', async (_event, sessionId) => {
   const res = await sdkSession.listSdkModels(sessionId);
   if (!res?.ok) return res;
-  return { ok: true, value: modelCatalog.mergeModels(res.value, await accountApiModels()) };
+  return { ok: true, value: modelCatalog.mergeModels(res.value, await accountApiModels(sessionAccount(sessionId))) };
 });
 
 ipcMain.handle('api-models', () => accountApiModels());
@@ -5959,12 +6163,13 @@ ipcMain.on('close-terminal', (_event, sessionId) => {
 // Session transitions → session-transitions.js
 const sessionTransitions = require('./session-transitions');
 sessionTransitions.init({
-  PROJECTS_DIR: activeProjectsDir(), activeSessions, getMainWindow: () => mainWindow, log,
+  activeSessions, getMainWindow: () => mainWindow, log,
   // A fork or a plan-accept gives the session a new UUID. The tracker has to
   // follow it, or it keeps reporting under an id the renderer has retired —
   // and the hooks arriving from the forked CLI would open a second entry.
   rekeyMcpServer: (oldId, newId) => {
     inheritStartedBy(oldId, newId);
+    startedAs.set(newId, sessionAccount(oldId).id);
     rekeyMcpServer(oldId, newId);
     sessionStatus.rekey(oldId, newId);
     sessionAlerts.rekey(oldId, newId);
@@ -5973,8 +6178,9 @@ sessionTransitions.init({
 const { detectSessionTransitions } = sessionTransitions;
 
 // --- fs.watch on projects directory ---
-let projectsWatcher = null;
-let projectsPoller = null;
+// One per account: a session can be running as any of them, whichever is
+// selected. account id → { watcher, poller }
+const projectsWatchers = new Map();
 
 // How often the polling fallback sweeps the projects directory. Only used when
 // a recursive fs.watch cannot be trusted — see startProjectsWatcher.
@@ -6028,9 +6234,14 @@ function startProjectsPolling(watchDir, queueFolder) {
   return setInterval(sweep, PROJECTS_POLL_MS);
 }
 
-function startProjectsWatcher() {
-  const watchDir = activeProjectsDir();
-  if (!fs.existsSync(watchDir)) return;
+function watchAccount(account) {
+  unwatchAccount(account.id);
+  const watchDir = getProjectsDir(account);
+  // A new account has none until its first session; made now, or that session
+  // would go unnoticed.
+  try { fs.mkdirSync(watchDir, { recursive: true }); } catch { return; }
+  const watch = { watcher: null, poller: null };
+  projectsWatchers.set(account.id, watch);
 
   const pendingFolders = new Set();
   let debounceTimer = null;
@@ -6046,10 +6257,10 @@ function startProjectsWatcher() {
     for (const folder of folders) {
       const folderPath = path.join(watchDir, folder);
       if (fs.existsSync(folderPath)) {
-        detectSessionTransitions(folder);
-        refreshFolder(folder);
+        detectSessionTransitions(folder, { id: account.id, projectsDir: watchDir });
+        refreshFolder(folder, account.id);
       } else {
-        deleteCachedFolder(folder, getActiveAccount().id);
+        deleteCachedFolder(folder, account.id);
       }
       changed = true;
     }
@@ -6071,14 +6282,14 @@ function startProjectsWatcher() {
     debounceTimer = setTimeout(flushChanges, Math.max(0, Math.min(500, waitingSince + 2000 - Date.now())));
   }
 
-  if (activeWslDistro()) {
-    projectsPoller = startProjectsPolling(watchDir, queueFolder);
+  if (accountWslDistro(account)) {
+    watch.poller = startProjectsPolling(watchDir, queueFolder);
     log.info(`[watcher] WSL-backed account: polling ${watchDir} every ${PROJECTS_POLL_MS}ms`);
     return;
   }
 
   try {
-    projectsWatcher = fs.watch(watchDir, { recursive: true }, (_eventType, filename) => {
+    watch.watcher = fs.watch(watchDir, { recursive: true }, (_eventType, filename) => {
       if (!filename) return;
 
       // filename is relative, e.g. "folder-name/sessions-index.json" or "folder-name/abc.jsonl"
@@ -6092,26 +6303,31 @@ function startProjectsWatcher() {
       queueFolder(folder);
     });
 
-    projectsWatcher.on('error', (err) => {
+    watch.watcher.on('error', (err) => {
       console.error('Projects watcher error:', err);
-      if (!projectsPoller) projectsPoller = startProjectsPolling(watchDir, queueFolder);
+      if (!watch.poller) watch.poller = startProjectsPolling(watchDir, queueFolder);
     });
   } catch (err) {
     console.error('Failed to start projects watcher:', err);
-    projectsPoller = startProjectsPolling(watchDir, queueFolder);
+    watch.poller = startProjectsPolling(watchDir, queueFolder);
   }
 }
 
-function restartProjectsWatcher() {
-  if (projectsWatcher) {
-    projectsWatcher.close();
-    projectsWatcher = null;
+function unwatchAccount(id) {
+  const watch = projectsWatchers.get(id);
+  if (!watch) return;
+  watch.watcher?.close();
+  if (watch.poller) clearInterval(watch.poller);
+  projectsWatchers.delete(id);
+}
+
+/** Watch every account, and index what changed in each while the app was closed. */
+async function startProjectsWatchers() {
+  const accounts = accountsSelectedFirst();
+  accounts.forEach(watchAccount);
+  for (const { id } of accounts) {
+    if (isCachePopulated(id) && isSearchIndexPopulated()) await catchUp(id);
   }
-  if (projectsPoller) {
-    clearInterval(projectsPoller);
-    projectsPoller = null;
-  }
-  startProjectsWatcher();
 }
 
 // --- IPC: app version ---
@@ -6133,7 +6349,7 @@ app.whenReady().then(() => {
   createWindow();
   applyTraySetting();
   buddyMcp.restore();
-  startProjectsWatcher();
+  startProjectsWatchers();
   startActiveProjectPolling();
   usageStats.start();
 
@@ -6219,10 +6435,7 @@ app.on('before-quit', () => {
   sdkSession.stopAllSdkSessions();
 
   // Close filesystem watcher
-  if (projectsWatcher) {
-    projectsWatcher.close();
-    projectsWatcher = null;
-  }
+  for (const id of [...projectsWatchers.keys()]) unwatchAccount(id);
 
 
   // Kill all PTY processes on quit

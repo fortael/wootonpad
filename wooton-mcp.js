@@ -23,6 +23,7 @@
 const { z } = require('zod');
 const todoDue = require('./todo-due');
 const { normalizeTerms } = require('./session-find');
+const { toolUseIdOf } = require('./session-handover');
 
 // The SDK ships as ESM and this process is CommonJS — same dynamic import,
 // same lazy caching as sdk-session.js. A user who never opens the Chat tab
@@ -70,6 +71,13 @@ function dep(name) {
 function ok(result, what) {
   if (!result || result.ok === false) throw new Error(result?.error || `${what} failed`);
   return result;
+}
+
+/** The session a tool is about: the one named, or the one it is called from. */
+async function targetSession(sessionId, extra) {
+  const id = sessionId || await dep('callerSession')(toolUseIdOf(extra));
+  if (!id) throw new Error('pass sessionId: it is not clear which session this call comes from');
+  return id;
 }
 
 // ── Formatting ────────────────────────────────────────────────────
@@ -162,6 +170,7 @@ function sessionLine(s) {
   if (s.starred) bits.push('starred');
   if (s.archived) bits.push('archived');
   if (s.startedByBuddy) bits.push('started by you');
+  if (s.account) bits.push(`account "${s.account}"`);
   return `${sessionRef(s.sessionId)} — ${quoted(s.title)} · ${bits.join(' · ')}`;
 }
 
@@ -426,7 +435,7 @@ const SPECS = [
       const groups = dep('listGroups')() || [];
       if (!groups.length) return 'No groups yet.';
       return groups.map((g) => {
-        const head = `group ${g.id} — ${quoted(g.name)} · ${(g.projects || []).length} projects · created ${relativeTime(g.created)}`;
+        const head = `group ${g.id} — ${quoted(g.name)} · ${(g.projects || []).length} projects · created ${relativeTime(g.created)} · ${g.dir}`;
         const members = (g.projects || []).map(p => `  ${projectRef(p)}`);
         return [head, ...members].join('\n');
       }).join('\n\n');
@@ -656,6 +665,44 @@ const SPECS = [
   },
 
   {
+    name: 'rename_session',
+    description: 'Set a session\'s title in WootonPad. Leave sessionId out to rename the session you are working in — do that when its automatic title says nothing about the work, e.g. it was opened by a slash command: once you know the task, name it by the ticket and what is being done ("PROJ-123 Retry failed webhooks"). Keep it under about 60 characters. An empty name goes back to the automatic title.',
+    schema: {
+      name: z.string().describe('The new title; "" for the automatic one.'),
+      sessionId: z.string().optional().describe('Session UUID. Omit for the session making this call.'),
+    },
+    async handler({ name, sessionId }, extra) {
+      const id = await targetSession(sessionId, extra);
+      const title = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+      ok(dep('renameSession')(id, title), 'rename_session');
+      const which = sessionId ? sessionRef(id) : `This session (${sessionRef(id)})`;
+      return title ? `${which} is now called ${quoted(title)}.` : `${which} has its automatic title back.`;
+    },
+  },
+
+  {
+    name: 'move_session_to_group',
+    description: 'Carry a session on as a group session over several repositories, with its whole conversation. Use it when work that began in one project turns out to need others — the user says so, or the task does. Leave sessionId out for the session you are working in. The old session is archived; a new one opens in the group\'s folder with the history and your prompt, and goes on by itself. When you move your own session this is your last step: end the turn right after and leave the work to the new one.',
+    schema: {
+      projects: z.array(z.string()).min(2).describe('Every folder the group should cover, as absolute paths — the current project included. If the work is in a git worktree, give the worktree\'s path.'),
+      prompt: z.string().optional().describe('What to do next, as the first message in the new place.'),
+      name: z.string().optional().describe('Title for the group and its session; the current title if left out.'),
+      sessionId: z.string().optional().describe('Session UUID. Omit for the session making this call.'),
+    },
+    async handler({ projects, prompt, name, sessionId }, extra) {
+      const id = await targetSession(sessionId, extra);
+      const result = ok(await dep('moveSessionToGroup')({
+        sessionId: id, projects, prompt, name, toolUseId: sessionId ? null : toolUseIdOf(extra),
+      }), 'move_session_to_group');
+      return [
+        `${sessionRef(id)} continues as ${sessionRef(result.sessionId)} over ${result.projects.length} projects (group ${result.groupId}):`,
+        ...result.projects.map(p => `  ${projectRef(p)}`),
+        ...(sessionId ? [] : ['The new session has already begun. Do no more work here: say where it went in one line and end your turn.']),
+      ].join('\n');
+    },
+  },
+
+  {
     name: 'send_to_session',
     description: 'Queue a message into a running session, exactly as if the user had typed it. It is answered after the current turn finishes.',
     schema: {
@@ -710,7 +757,7 @@ const SPECS = [
     name: 'set_group_projects',
     description: 'Replace the set of projects in an existing group. Pass the full list, not just the additions.',
     schema: {
-      groupId: z.string().describe('Group id from list_groups.'),
+      groupId: z.string().describe('Group id from list_groups, or its folder — ids repeat between accounts.'),
       projects: z.array(z.string()).describe('The complete list of absolute project paths the group should contain.'),
     },
     async handler({ groupId, projects }) {
@@ -933,9 +980,9 @@ async function runTool(name, args) {
  * dead turn.
  */
 function guarded(name, handler) {
-  return async (args) => {
+  return async (args, extra) => {
     try {
-      const text = await handler(args || {});
+      const text = await handler(args || {}, extra);
       return { content: [{ type: 'text', text: text || '(nothing to report)' }] };
     } catch (err) {
       log.warn(`[wooton-mcp] ${name} failed: ${err.message}`);
@@ -979,6 +1026,9 @@ Code sessions across their projects. These tools reach into it: find and read
 past sessions, see what is running, start, steer and stop sessions, start group
 sessions over several projects, read git state, TODO notes and account limits.
 
+rename_session titles the session you are in, and move_session_to_group carries
+it on over several repositories; neither needs a session id.
+
 Sessions are written @session:<uuid> and projects @project:<absolute path>;
 pass the bare uuid or path to a tool. A session you start works on its own in
 the app — check on it with read_session rather than waiting. Archived sessions
@@ -1002,9 +1052,9 @@ function externalMcpServer(policy, confirm) {
     if (policy[spec.name] === 'off') continue;
     const asks = policy[spec.name] === 'ask';
     const handler = asks
-      ? async (args) => {
+      ? async (args, extra) => {
         if (!await confirm(spec.name, args)) throw new Error('The user declined this in WootonPad.');
-        return spec.handler(args);
+        return spec.handler(args, extra);
       }
       : spec.handler;
     server.registerTool(spec.name, {

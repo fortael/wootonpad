@@ -101,6 +101,23 @@ const TOOLS = {
       input.prompt && { kind: 'block', label: 'Brief', value: clipText(input.prompt) },
     ],
   },
+  rename_session: {
+    question: 'Rename the session?',
+    effect: 'Changes the title in the lists',
+    allow: 'Rename it',
+    always: 'Rename sessions without asking',
+    fields: input => [{ kind: 'text', label: 'Name', value: input.name || 'Automatic title', strong: true }],
+  },
+  move_session_to_group: {
+    question: 'Carry this session on as a group session?',
+    effect: 'Opens a new session with the same conversation and archives this one',
+    allow: 'Move it',
+    always: 'Move sessions to groups without asking',
+    fields: input => [
+      input.name && { kind: 'text', label: 'Name', value: input.name, strong: true },
+      input.prompt && { kind: 'block', label: 'Next step', value: clipText(input.prompt) },
+    ],
+  },
   send_to_session: {
     question: 'Send this to the session?',
     effect: 'The session gets it as its next prompt',

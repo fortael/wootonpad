@@ -242,8 +242,6 @@
           <UsageRing :value="context.percentage" :size="14" />
           {{ Math.round(context.percentage) }}%
         </span>
-
-        <span v-if="init" class="sbx-sdk__about" :title="aboutTitle">v{{ init.claude_code_version }}</span>
       </div>
 
     </div>
@@ -2019,18 +2017,6 @@ async function loadFiles() {
   walk(res.tree);
   files.value = flat;
 }
-
-const aboutTitle = computed(() => {
-  const i = init.value;
-  if (!i) return '';
-  return [
-    `Claude Code ${i.claude_code_version}`,
-    `${(i.tools || []).length} tools · ${(i.skills || []).length} skills · ${(i.agents || []).length} agents`,
-    `${availableCommands.value.length} commands`,
-    (i.mcp_servers || []).length ? `MCP: ${i.mcp_servers.map(m => m.name).join(', ')}` : '',
-    `Output style: ${i.output_style}`,
-  ].filter(Boolean).join('\n');
-});
 
 // A dialog is a message, and a reload loses messages — but not the CLI's
 // patience, which is still parked on the promise behind it. Ask what this

@@ -51,6 +51,7 @@
             :size="11"
             :label="contextLabel"
           />
+          <AccountLabel :account-id="session.accountId" />
           <!-- app.js's 30s timeago tick writes into this span by class. It must
                stay a separate element: textContent on .session-meta would wipe
                the ring beside it. -->
@@ -101,6 +102,7 @@ import SbIcon from './SbIcon.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import UsageRing from './UsageRing.vue';
 import SessionMenu from './SessionMenu.vue';
+import AccountLabel from './AccountLabel.vue';
 import { contextPercent, formatContextLabel, contextTokensFor } from '../context-window.js';
 import { sessionChurn } from '../session-churn.js';
 import { tick, fastTick } from '../time-tick.js';

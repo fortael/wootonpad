@@ -196,3 +196,18 @@ test('search_sessions splits a sentence into terms and shows what matched', asyn
   assert.match(res.text, /matched: auth, login/);
   assert.match(res.text, /auth token refresh/);
 });
+
+test('rename_session names the calling session when none is given', async () => {
+  const renamed = [];
+  mcp.configure({
+    callerSession: async () => null,
+    renameSession: (id, name) => { renamed.push([id, name]); return { ok: true }; },
+  });
+  const lost = await mcp.runTool('rename_session', { name: 'X' });
+  assert.equal(lost.isError, true);
+  assert.match(lost.text, /pass sessionId/);
+  mcp.configure({ callerSession: async () => 's1' });
+  assert.equal((await mcp.runTool('rename_session', { name: ' PROJ-1\n Fix  it ' })).isError, false);
+  await mcp.runTool('rename_session', { name: '', sessionId: 's2' });
+  assert.deepEqual(renamed, [['s1', 'PROJ-1 Fix it'], ['s2', '']]);
+});

@@ -64,6 +64,7 @@
         :size="11"
         :label="contextLabel"
       />
+      <AccountLabel :account-id="session.accountId" />
       <span class="sbx-board__metatext">{{ meta }}</span>
       <!-- Sub-agents this card's session has out working. Same count as the
            sidebar row's — see store.subagentCounts. -->
@@ -97,6 +98,7 @@ import { store } from '../store.js';
 import SbIcon from './SbIcon.vue';
 import UsageRing from './UsageRing.vue';
 import SessionMenu from './SessionMenu.vue';
+import AccountLabel from './AccountLabel.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import { focusLevel } from '../board-focus.js';
 import { contextPercent, formatContextLabel, contextTokensFor } from '../context-window.js';

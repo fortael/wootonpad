@@ -245,6 +245,9 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('session-forked', (_event, oldId, newId, info) => callback(oldId, newId, info || {}));
   },
 
+  // An agent renamed a session — wooton-mcp.js rename_session.
+  onSessionRenamed: (callback) => subscribe('session-renamed', callback),
+
   // Group sessions — one session over several projects. See session-groups.js.
   listSessionGroups: () => ipcRenderer.invoke('list-session-groups'),
   getSessionGroup: (groupId) => ipcRenderer.invoke('get-session-group', groupId),

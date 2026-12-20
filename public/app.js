@@ -883,7 +883,7 @@ async function launchNewSession(project, sessionOptions, extra = {}) {
     messageCount: 0,
     modified: new Date().toISOString(),
     created: new Date().toISOString(),
-    accountId: activeAccountId,
+    accountId: options.accountId || activeAccountId,
   };
   if (extra.name) session.name = extra.name;
 
@@ -1005,7 +1005,7 @@ window.api.onExternalSessionStarted?.((info) => {
     starred: 0, archived: 0, messageCount: 0,
     startedBy: info.startedBy || null,
     modified: now, created: now,
-    accountId: activeAccountId,
+    accountId: info.accountId || activeAccountId,
   };
   const listPath = info.groupsRoot || null;
   const pending = {
@@ -1018,6 +1018,18 @@ window.api.onExternalSessionStarted?.((info) => {
   markSessionMode(info.sessionId, info.mode || 'sdk');
   refreshSidebar();
   pollActiveSessions();
+  // The conversation on screen moved: go where it went.
+  if (info.continues && info.continues === activeSessionId) {
+    setActiveSession(info.sessionId);
+    openSession(session);
+  }
+});
+
+window.api.onSessionRenamed?.((sessionId, name) => {
+  const pending = pendingSessions.get(sessionId);
+  renameLocally(sessionId, name);
+  // Re-injected on every refresh until it has a transcript, under this object.
+  if (pending) pending.session = sessionMap.get(sessionId);
 });
 
 // Buddy rewrote its memory; the Memory pane beside it re-reads.
@@ -1505,7 +1517,8 @@ async function openAccountHomeSession(account) {
   // Nothing open yet — launch a new session in the account's home directory.
   // No options of its own: it takes the same defaults as a session started
   // anywhere else, chat view included.
-  await launchNewSession({ projectPath: homedir });
+  const project = { projectPath: homedir };
+  await launchNewSession(project, { ...await resolveDefaultSessionOptions(project), accountId: account.id });
 }
 
 async function switchAccount(id) {

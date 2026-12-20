@@ -411,7 +411,8 @@ const stmts = {
     ON CONFLICT(folder) DO UPDATE SET
       projectPath = excluded.projectPath, indexMtimeMs = excluded.indexMtimeMs
   `),
-  metaDelete: db.prepare('DELETE FROM cache_meta WHERE folder = ?'),
+  // Two accounts can both have sessions in one project, under one folder name.
+  metaDelete: db.prepare('DELETE FROM cache_meta WHERE folder = ? AND NOT EXISTS (SELECT 1 FROM session_cache WHERE session_cache.folder = cache_meta.folder)'),
   // FTS search statements
   searchDeleteBySession: db.prepare('DELETE FROM search_fts WHERE rowid IN (SELECT rowid FROM search_map WHERE type = \'session\' AND id = ?)'),
   searchMapDeleteBySession: db.prepare('DELETE FROM search_map WHERE type = \'session\' AND id = ?'),

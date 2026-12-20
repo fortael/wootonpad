@@ -66,6 +66,7 @@
                 class="sbx-spotlight__dot"
                 :class="row.statusClass"
               ></span>
+              <AccountLabel v-if="row.kind === 'session'" :account-id="row.session.accountId" />
               <span v-if="row.meta" class="sbx-spotlight__meta">{{ row.meta }}</span>
 
               <!-- The row's second verb, spelled out. Enter goes to the thing;
@@ -140,6 +141,7 @@ import { sessionTitle } from '../session-title.js';
 import { highlightParts, matches } from '../fuzzy-match.js';
 import ProjectAvatar from './ProjectAvatar.vue';
 import SbIcon from './SbIcon.vue';
+import AccountLabel from './AccountLabel.vue';
 
 defineProps({
   /** Teleport target. The app wants the window; the landing wants its demo. */

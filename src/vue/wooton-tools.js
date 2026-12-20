@@ -189,6 +189,14 @@ const TOOLS = {
     verb: 'Started group session', icon: 'layers', kind: 'write',
     detail: startDetail,
   },
+  rename_session: {
+    verb: 'Renamed session', icon: 'pencil', kind: 'write',
+    detail: (input) => quoted(input.name, 80) || 'automatic title',
+  },
+  move_session_to_group: {
+    verb: 'Moved session to a group', icon: 'layers', kind: 'write',
+    detail: startDetail,
+  },
   send_to_session: {
     verb: 'Sent to session', icon: 'message-square', kind: 'write',
     detail: (input) => quoted(input.text, 96),

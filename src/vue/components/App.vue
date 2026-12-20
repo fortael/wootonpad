@@ -609,12 +609,15 @@ async function loadRateLimits() {
   }
 }
 
-window.api.onSdkMessage?.((_sessionId, message) => {
+window.api.onSdkMessage?.((_sessionId, message, accountId) => {
   if (message?.type !== 'rate_limit_event') return;
   const limits = parseRateLimitEvent(message.rate_limit_info);
   if (!limits) return;
-  store.rateLimits = limits;
-  if (limitsKey) window.api.setSetting(limitsKey, limits).catch(() => {});
+  // The session may run as another account than the selected one, and the
+  // meters on screen are the selected one's.
+  const key = accountId ? `rateLimits:${accountId}` : limitsKey;
+  if (key === limitsKey) store.rateLimits = limits;
+  if (key) window.api.setSetting(key, limits).catch(() => {});
 });
 
 onMounted(loadRateLimits);

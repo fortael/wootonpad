@@ -74,6 +74,7 @@ WootonPad = **Electron app**. Session manager + IDE emulator for Claude Code CLI
 | `workers/scan-projects.js` | Worker thread for initial full scan of `~/.claude/projects/` |
 | `usage-ledger.js` | Usage stats arithmetic: token rows from transcripts, prices as weights, splitting each rise of a plan meter over the replies behind it, per-day/per-project summary. Pure |
 | `usage-stats.js` | Usage stats side effects: `workers/usage-scan.js` (incremental transcript read), limit readings (usage API poll + `rate_limit_event`), the queries behind `UsageStats.vue` |
+| `session-handover.js` | What an agent may ask about its own session: which one it is (tool call id → session, from the PreToolUse hook), and carrying it on as a group session with its history. Behind `rename_session` and `move_session_to_group` |
 | `session-groups.js` | Group sessions: `<configDir>/groups/group-N` folders, `wooton-group.json` manifest, generated CLAUDE.md |
 | `chat-agent.js` | Chat tab assistant: persistent per-account SDK session in `<configDir>/wooton-chat`, its system prompt |
 | `wooton-mcp.js` | In-process MCP server (`mcp__wooton__*`) giving the assistant the app's own tools; formatting only, deps from `main.js` |
@@ -100,6 +101,19 @@ On session start `main.js` calls `startMcpServer()`: binds a WebSocket server on
 ### Settings
 
 Settings live in SQLite (`settings` table), keyed `"global"` or `"project:<path>"`. Defaults in `SETTING_DEFAULTS` in `main.js`. Renderer always calls `getEffectiveSettings(projectPath)` for merged global+project values.
+
+### Several accounts at once
+
+The lists show every account's sessions together; the account picked at the top
+only decides whose a **new** session is (and whose plans, notes and limits are
+on screen). A session belongs to the account whose home holds its transcript:
+`sessionAccount(sessionId)` in `main.js` answers which, and everything about a
+session — reading its transcript, resuming it, its models, its limits — goes
+through that, never `getActiveAccount()`. `accountToRun()` picks the account for
+a start. `session-cache.js` takes every account, selected first, and each has
+its own watcher (`watchAccount`). Group ids repeat between accounts: find a
+group by its folder (`groupAt(projectPath)`). `AccountLabel.vue` names the
+account on rows and cards, except the default one.
 
 ### WSL-backed accounts
 

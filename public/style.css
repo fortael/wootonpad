@@ -1719,6 +1719,21 @@ body { display: flex; flex-direction: column; }
    The same pair the board's cards carry, from the same numbers — counted from
    the session's own transcript, so a worktree reports its own work. Pushed to
    the end of the meta line, after the time and the message count. */
+.sbx-acctlabel {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 110px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--surface-card-hover);
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .session-churn {
   display: inline-flex;
   align-items: center;

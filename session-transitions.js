@@ -5,10 +5,9 @@ const fs = require('fs');
  * Fork / plan-accept detection for active PTY sessions.
  * Call init(ctx) once with shared context.
  */
-let PROJECTS_DIR, activeSessions, getMainWindow, log, rekeyMcpServer;
+let activeSessions, getMainWindow, log, rekeyMcpServer;
 
 function init(ctx) {
-  PROJECTS_DIR = ctx.PROJECTS_DIR;
   activeSessions = ctx.activeSessions;
   getMainWindow = ctx.getMainWindow;
   log = ctx.log;
@@ -76,15 +75,16 @@ function readOldSessionTail(filePath) {
   }
 }
 
-/** Detect fork or plan-accept transitions for active PTY sessions in a folder */
-function detectSessionTransitions(folder) {
-  const folderPath = path.join(PROJECTS_DIR, folder);
+/** Detect fork or plan-accept transitions for one account's active PTY sessions in a folder */
+function detectSessionTransitions(folder, { id: accountId, projectsDir }) {
+  const folderPath = path.join(projectsDir, folder);
   let currentFiles;
   try {
     currentFiles = fs.readdirSync(folderPath).filter(f => f.endsWith('.jsonl'));
   } catch { return; }
 
   for (const [sessionId, session] of [...activeSessions]) {
+    if (session.accountId !== accountId) continue;
     if (session.exited || session.isPlainTerminal || !session.knownJsonlFiles || session.projectFolder !== folder) {
       if (!session.exited && !session.isPlainTerminal && session.forkFrom) {
         log.info(`[fork-detect] skipped session=${sessionId} forkFrom=${session.forkFrom||'none'} reason=${session.exited ? 'exited' : session.isPlainTerminal ? 'terminal' : !session.knownJsonlFiles ? 'noKnown' : 'folderMismatch('+session.projectFolder+' vs '+folder+')'}`);

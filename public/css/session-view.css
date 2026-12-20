@@ -2237,14 +2237,6 @@
   line-height: var(--leading-normal);
 }
 
-.sbx-sdk__about {
-  flex-shrink: 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  color: var(--text-disabled);
-  cursor: default;
-}
-
 /* The controls are locked while a turn runs — see SessionSdkApp. Dimmed rather
    than hidden: the values are still worth reading, they just cannot change. */
 .sbx-sdk__controls.is-locked .sbx-sdk__select {
