@@ -463,3 +463,59 @@ test('an unreadable timestamp does not become an anchor', () => {
     assert.equal(recordIndexAtTime(file, undefined).index, 1);
   } finally { cleanup(dir, file); }
 });
+
+test('what was written after a window is read without the line still being written', (t) => {
+  const { readTranscriptSince } = require('../transcript-window');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wootonpad-since-')), 's.jsonl');
+  t.after(() => fs.rmSync(path.dirname(file), { recursive: true, force: true }));
+  const line = n => JSON.stringify({ type: 'user', n }) + '\n';
+  fs.writeFileSync(file, line(0) + line(1));
+  assert.deepEqual(readTranscriptSince(file, 2), { entries: [], to: 2 });
+  fs.appendFileSync(file, line(2) + '{"type":"us');
+  const next = readTranscriptSince(file, 2);
+  assert.deepEqual([next.entries.map(e => e.n), next.to], [[2], 3]);
+  fs.appendFileSync(file, 'er","n":3}\n');
+  assert.deepEqual(readTranscriptSince(file, next.to).entries.map(e => e.n), [3]);
+});
+
+test('a transcript read as it grows comes out the same as one read whole', (t) => {
+  const tw = require('../transcript-window');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wootonpad-grow-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const stamp = n => new Date(Date.UTC(2026, 0, 1 + Math.floor(n / 12), 10, n)).toISOString();
+  const say = (n, type, content, extra = {}) => ({ type, uuid: `u${n}`, timestamp: stamp(n), message: { content }, ...extra });
+  const records = [];
+  for (let n = 0; n < 60; n++) {
+    records.push(
+      say(n, 'user', `вопрос ${n}`),
+      say(n, 'assistant', [{ type: 'tool_use', id: `t${n}`, name: 'TaskCreate', input: { subject: `Step ${n}` } }]),
+      say(n, 'user', [{ type: 'tool_result', tool_use_id: `t${n}`, is_error: n % 7 === 0, content: `Task #${n} created` }]),
+      say(n, 'assistant', [{ type: 'tool_use', id: `u${n}`, name: 'TaskUpdate', input: { taskId: String(n), status: n % 3 ? 'completed' : 'in_progress' } }]),
+      say(n, 'user', [{ type: 'tool_result', tool_use_id: `s${n}`, content: [{ type: 'image', source: { data: `p${n}` } }] }]),
+    );
+    if (n % 25 === 24) records.push({ type: 'system', subtype: 'compact_boundary', timestamp: stamp(n), compactMetadata: { preTokens: n } });
+  }
+  const bytes = Buffer.from(records.map(r => JSON.stringify(r)).join('\n\n') + '\n');
+  const all = (file) => {
+    const plan = tw.readSessionPlan(file);
+    return JSON.parse(JSON.stringify([
+      plan, tw.readPlanShots(file, plan.id), tw.readSessionLandmarks(file),
+      tw.readSessionChanges(file), tw.readTranscriptWindow(file, { limit: 30 }),
+    ]));
+  };
+  const growing = path.join(dir, 'growing.jsonl');
+  fs.writeFileSync(growing, '');
+  // Cut anywhere: in the middle of a line, of a letter, of an empty line.
+  for (let at = 0, step = 1; at < bytes.length; at += step, step = (step * 7 + 13) % 1999 + 1) {
+    fs.appendFileSync(growing, bytes.subarray(at, at + step));
+    all(growing);
+  }
+  const whole = path.join(dir, 'whole.jsonl');
+  fs.writeFileSync(whole, bytes);
+  assert.deepEqual(all(growing), all(whole));
+
+  // Written over with something longer: not the same file any more.
+  fs.writeFileSync(growing, Buffer.concat([Buffer.from(JSON.stringify(say(0, 'user', 'other')) + '\n'), bytes, bytes]));
+  fs.writeFileSync(whole, fs.readFileSync(growing));
+  assert.deepEqual(all(growing), all(whole));
+});

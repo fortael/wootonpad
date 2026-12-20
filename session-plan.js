@@ -12,6 +12,9 @@
 //                         text — so a step is keyed by its call until then.
 //   TaskList              the CLI's own copy of the list; taken as the truth.
 //   TaskGet               a read, nothing to fold.
+//   ccd_turn              the Claude desktop app's own: `update_plan` sends the
+//                         whole list or moves it on by step numbers, `wrap_up`
+//                         ends the turn with everything on it done.
 //
 // One fold reads both sources: a `.jsonl` record and an SDK stream message are
 // the same `{ type, message: { content } }`, the parsed result riding along as
@@ -25,7 +28,11 @@
 // Pure, and shared: main.js folds the whole transcript with it (the chat view
 // only ever loads the end of one), and the chat folds live messages on top.
 
-const PLAN_TOOLS = new Set(['TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet']);
+const DESKTOP_PLAN = 'mcp__ccd_turn__update_plan';
+const DESKTOP_WRAP_UP = 'mcp__ccd_turn__wrap_up';
+const PLAN_TOOLS = new Set(['TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', DESKTOP_PLAN, DESKTOP_WRAP_UP]);
+// What the desktop app's two answer with, for an answer whose call is not at hand.
+const DESKTOP_RESULT = /^(Plan (shown|updated)\b|Nothing is pending, so the app draws no box|Shown in the next-step box)/;
 const STATUSES = new Set(['pending', 'in_progress', 'completed']);
 const CREATED_RE = /Task #(\S+?) created/;
 
@@ -82,7 +89,7 @@ function stripPlanCalls(entry, seen) {
       return false;
     }
     if (block?.type === 'tool_result') {
-      return !(seen?.has(block.tool_use_id) || isPlanResult(parsed));
+      return !(seen?.has(block.tool_use_id) || isPlanResult(parsed) || DESKTOP_RESULT.test(resultText(block.content)));
     }
     return true;
   });
@@ -97,6 +104,8 @@ function createPlan() {
     startedAt: 0,
     // Lists finished before this one, oldest first: { id, steps, startedAt, doneAt }
     finished: [],
+    // A sentence on what it is for; only the desktop app's plans have one.
+    intro: '',
     // In order of creation: { key, id, content, activeForm, status, spans }
     steps: [],
     // tool_use_id → the call, until its result says how it went.
@@ -140,15 +149,67 @@ function makeStep(fields, next, at) {
 
 /** Put a finished list away, so the next one starts empty. */
 function archive(plan) {
-  const { id, steps, startedAt, doneAt } = plan;
-  plan.finished.push({ id, steps, startedAt, doneAt });
-  Object.assign(plan, { id: '', steps: [], startedAt: 0, doneAt: 0 });
+  const { id, intro, steps, startedAt, doneAt } = plan;
+  plan.finished.push({ id, intro, steps, startedAt, doneAt });
+  Object.assign(plan, { id: '', intro: '', steps: [], startedAt: 0, doneAt: 0 });
 }
 
 function begin(plan, id, time) {
   if (plan.id) return;
   plan.id = id;
   plan.startedAt = time;
+}
+
+/** Take over a list sent whole. Steps it has in common with the last go on. */
+function replaceSteps(plan, items, at) {
+  const before = new Map(plan.steps.map(s => [s.content, s]));
+  plan.steps = items.map((t, i) => {
+    const fields = {
+      key: `todo:${i}`, id: String(i + 1), content: text(t.content), activeForm: text(t.activeForm),
+    };
+    const known = before.get(fields.content);
+    if (!known) return makeStep(fields, status(t.status), at);
+    // Two steps can carry one name; only the first is the one known.
+    before.delete(fields.content);
+    Object.assign(known, fields);
+    setStatus(known, status(t.status), at);
+    return known;
+  });
+}
+
+/** The desktop app's plan: a whole list, or the next move on the one there is. */
+function applyDesktopPlan(plan, id, args, at, time) {
+  if (Array.isArray(args.items)) {
+    const items = args.items.filter(t => t && text(t.content));
+    if (!items.length) return;
+    const next = new Map(items.map(t => [text(t.content), t]));
+    // Each request has a list of its own, and the last one's stays where it was
+    // — given up half way, if none of it is carried over. Names alone do not
+    // say it is the same list: half of them end in a step called "Test".
+    const goesOn = allDone(plan)
+      ? plan.steps.every(s => next.get(s.content)?.status === 'completed')
+      : plan.steps.some(s => next.has(s.content));
+    if (plan.steps.length && !goesOn) {
+      for (const step of plan.steps) if (step.status === 'in_progress') setStatus(step, 'pending', at);
+      plan.doneAt ||= time;
+      archive(plan);
+    }
+    begin(plan, id, time);
+    if (text(args.intro)) plan.intro = text(args.intro);
+    replaceSteps(plan, items, at);
+    return;
+  }
+  if (args.advance === true) {
+    const now = plan.steps.find(s => s.status === 'in_progress');
+    if (now) setStatus(now, 'completed', at);
+    const then = plan.steps.find(s => s.status === 'pending');
+    if (then) setStatus(then, 'in_progress', at);
+    return;
+  }
+  for (const n of Array.isArray(args.done) ? args.done : []) {
+    if (plan.steps[n - 1]) setStatus(plan.steps[n - 1], 'completed', at);
+  }
+  if (plan.steps[args.start - 1]) setStatus(plan.steps[args.start - 1], 'in_progress', at);
 }
 
 function applyUse(plan, id, name, input, at, time) {
@@ -163,19 +224,7 @@ function applyUse(plan, id, name, input, at, time) {
       if (allDone(plan) && !plan.steps.every(s => named.has(s.content))) archive(plan);
       if (!todos.length) { plan.steps = []; plan.id = ''; return; }
       begin(plan, id, time);
-      const before = new Map(plan.steps.map(s => [s.content, s]));
-      plan.steps = todos.map((t, i) => {
-        const fields = {
-          key: `todo:${i}`, id: String(i + 1), content: text(t.content), activeForm: text(t.activeForm),
-        };
-        const known = before.get(fields.content);
-        if (!known) return makeStep(fields, status(t.status), at);
-        // Two steps can carry one name; only the first is the one known.
-        before.delete(fields.content);
-        Object.assign(known, fields);
-        setStatus(known, status(t.status), at);
-        return known;
-      });
+      replaceSteps(plan, todos, at);
       return;
     }
     case 'TaskCreate': {
@@ -204,6 +253,12 @@ function applyUse(plan, id, name, input, at, time) {
       if (args.status !== undefined) setStatus(step, status(args.status, step.status), at);
       return;
     }
+    case DESKTOP_PLAN:
+      applyDesktopPlan(plan, id, args, at, time);
+      return;
+    case DESKTOP_WRAP_UP:
+      for (const step of plan.steps) setStatus(step, 'completed', at);
+      return;
     case 'TaskList':
       plan.calls.set(id, { name });
       return;
@@ -308,8 +363,9 @@ function planFromEntries(entries) {
 function planCards(plan) {
   return [...plan.finished, plan]
     .filter(p => p.steps.length)
-    .map(({ id, steps, startedAt, doneAt }) => ({
+    .map(({ id, intro, steps, startedAt, doneAt }) => ({
       id,
+      intro,
       startedAt,
       doneAt,
       steps: steps.map(s => ({

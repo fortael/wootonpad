@@ -11,6 +11,7 @@ import {
   renderJsonlEntry, mergeLocalCommandEntries, groupOfEntry,
   adoptOrphanResults, refreshDayMarkers, refreshStamps,
 } from './message-render.js';
+import { unqueued } from './agent-message.js';
 import { stripPlanCalls } from '../../session-plan.js';
 
 /**
@@ -23,7 +24,7 @@ import { stripPlanCalls } from '../../session-plan.js';
  *   Without `planCallIds`, plan calls are drawn like any other.
  */
 export function paintRecords(records, { toolNames = new Map(), planCallIds = null } = {}) {
-  let entries = mergeLocalCommandEntries(records || []);
+  let entries = mergeLocalCommandEntries((records || []).map(unqueued));
   if (planCallIds) {
     entries = entries.map(entry => stripPlanCalls(entry, planCallIds))
       .filter(entry => !Array.isArray(entry.message?.content) || entry.message.content.length);

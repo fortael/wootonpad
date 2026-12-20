@@ -409,7 +409,7 @@
   width: fit-content;
   max-width: 78%;
   margin: var(--space-4) 0 var(--space-3) auto;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-4);
   border: 1px solid color-mix(in srgb, var(--indigo-400) 32%, transparent);
   border-top: 1px solid color-mix(in srgb, var(--indigo-400) 32%, transparent);
   border-radius: var(--radius-lg);
@@ -680,7 +680,9 @@
    edit, edit is one step in the work — drawn as five loose rows between two
    sentences it read as five interruptions. */
 .sbx-sdk__body .jsonl-toolgroup {
-  margin: var(--space-3) 0;
+  /* Out to the edges of the plan's and the files' cards, and the rows padded by
+     as much: the frames line up, and what is in them lines up with the prose. */
+  margin: var(--space-3) calc(-1 * var(--space-4));
   /* The shade alone was tried and is not enough: against prose either side of
      it the run has no edge to end on, and the rows read as loose text. The
      terminal inside a Bash row has an outline of its own, inset from this one
@@ -722,7 +724,7 @@
 }
 
 .sbx-sdk__body .jsonl-toolgroup > .jsonl-thinking > .jsonl-toggle {
-  padding: var(--space-1) var(--space-2);
+  padding: 5px var(--space-4);
   background: transparent;
 }
 
@@ -732,7 +734,7 @@
 
 .sbx-sdk__body .jsonl-toolgroup > .jsonl-tool-block > .jsonl-tool-header {
   border-radius: 0;
-  padding: var(--space-1) var(--space-2);
+  padding: 5px var(--space-4);
 }
 
 /* How long the call took, against the right edge of its own row. Folded, a
@@ -913,10 +915,10 @@
    thing it belongs to is missing rather than absent — scroll up and the call
    is there. */
 .jsonl-tool-block--orphan {
-  margin: var(--space-2) 0;
+  margin: var(--space-2) calc(-1 * var(--space-4));
   border: 1px dashed var(--border-default);
-  border-radius: var(--radius-sm);
-  padding: 0 var(--space-2);
+  border-radius: var(--radius-md);
+  padding: 3px var(--space-4);
   background: color-mix(in srgb, var(--surface-card) 40%, transparent);
 }
 

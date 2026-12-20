@@ -642,13 +642,19 @@ const REMOTE_OFF = { state: 'off', url: '', error: '' };
 /** States after which the session is no longer reachable from outside. */
 const REMOTE_ENDED = new Set(['failed', 'policy_disabled']);
 
+const AGENT_ENVELOPE = /<(agent-message|cross-session-message|teammate-message)\b/;
+
 /**
  * An echoed user message the chat must not draw: one it already drew when it
- * was sent, or one nobody typed (a reminder, a finished background task).
+ * was sent, or one nobody typed (a reminder). A message from another
+ * agent is typed by nobody too, and drawn: see src/vue/agent-message.js. (A
+ * background task's end is not one of them: it has an event of its own.)
  */
 function isOwnEcho(entry, message) {
   if (message.type !== 'user' || !message.isReplay) return false;
-  if (entry.sent.has(message.uuid) || message.isSynthetic) return true;
+  if (entry.sent.has(message.uuid)) return true;
+  if (message.origin?.kind === 'peer' && AGENT_ENVELOPE.test(JSON.stringify(message.message?.content ?? ''))) return false;
+  if (message.isSynthetic) return true;
   return !!message.origin && message.origin.kind !== 'human';
 }
 

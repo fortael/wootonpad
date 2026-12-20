@@ -26,7 +26,7 @@
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 
 export type ViewItem =
-  | { kind: 'text'; role: 'assistant' | 'user'; text: string }
+  | { kind: 'text'; role: 'assistant' | 'user'; text: string; injected?: boolean }
   | { kind: 'thinking'; text: string }
   | { kind: 'tool_use'; id: string; name: string; input: unknown }
   | { kind: 'tool_result'; toolUseId: string; content: unknown; isError: boolean }
@@ -58,6 +58,8 @@ export type ViewItem =
     cachedTokens: number;
     outputTokens: number;
   }
+  // A background task or agent that has ended — see agent-message.js.
+  | { kind: 'task_end'; message: unknown }
   | { kind: 'turn_end'; ok: boolean; text: string }
   | { kind: 'delta'; target: 'text' | 'thinking' | 'other'; text: string }
   | { kind: 'silent'; reason: string }
@@ -236,7 +238,6 @@ function normalizeSystem(message: SystemMessage): ViewItem[] {
     case 'task_started':
     case 'task_updated':
     case 'task_progress':
-    case 'task_notification':
     case 'background_tasks_changed':
     case 'thinking_tokens':
     case 'commands_changed':
@@ -244,6 +245,9 @@ function normalizeSystem(message: SystemMessage): ViewItem[] {
     case 'worker_shutting_down':
     case 'control_request_progress':
       return silent(message.subtype);
+
+    case 'task_notification':
+      return [{ kind: 'task_end', message }];
 
     case 'compact_boundary':
       return notice('info', 'Context compacted');
@@ -408,7 +412,9 @@ export function normalize(message: SDKMessage): ViewItem[] {
     }
 
     case 'user':
-      return normalizeBlocks(message.message?.content, 'user');
+      // Said by nobody: the CLI talking to the model.
+      return normalizeBlocks(message.message?.content, 'user')
+        .map(item => (item.kind === 'text' && message.isSynthetic ? { ...item, injected: true } : item));
 
     case 'system':
       return normalizeSystem(message);

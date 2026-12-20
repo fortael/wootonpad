@@ -8,7 +8,7 @@ const {
   isPlanCall, isPlanToolSearch, isPlanResult, stripPlanCalls, createPlan, foldEntry,
   planFromEntries, planCards, stepEntries, serializePlan, deserializePlan,
 } = require('../session-plan');
-const { readSessionPlan, readPlanStep } = require('../transcript-window');
+const { readSessionPlan, readPlanStep, readPlanShots } = require('../transcript-window');
 
 const use = (id, name, input, extra = {}) => ({
   type: 'assistant',
@@ -271,4 +271,62 @@ test('doneAt is when the last step was ticked, and clears with new work', () => 
   assert.equal(deserializePlan(serializePlan(plan)).doneAt, Date.parse(at));
   foldEntry(plan, create(2, 'B')[0]);
   assert.equal(plan.doneAt, 0);
+});
+
+// ── The Claude desktop app's plan ─────────────────────────────────
+
+const PLAN = 'mcp__ccd_turn__update_plan';
+const items = (...list) => ({ scope: 'continuation', items: list.map(([content, st = 'pending']) => ({ content, status: st })) });
+
+test('the desktop app\'s plan moves by step numbers and ends with the turn', () => {
+  const plan = createPlan();
+  const go = (n, input, name = PLAN) => foldEntry(plan, use(`d${n}`, name, input, { timestamp: new Date(n * 1000).toISOString() }), n);
+  go(1, { ...items(['Read', 'in_progress'], ['Fix'], ['Docs'], ['Test']), intro: 'Fixing it.' });
+  go(2, { advance: true });
+  assert.deepEqual(statuses(plan), ['Read:completed', 'Fix:in_progress', 'Docs:pending', 'Test:pending']);
+  go(3, { done: [2, 3], start: 4 });
+  assert.deepEqual(statuses(plan), ['Read:completed', 'Fix:completed', 'Docs:completed', 'Test:in_progress']);
+  // Changed on the way: the same list, and what was done stays done.
+  go(4, items(['Read', 'completed'], ['Fix', 'completed'], ['Test', 'in_progress'], ['Commit']));
+  assert.equal(plan.finished.length, 0);
+  go(5, { recap: 'Done.' }, 'mcp__ccd_turn__wrap_up');
+  assert.ok(plan.steps.every(s => s.status === 'completed'));
+  assert.equal(plan.doneAt, 5000);
+  assert.deepEqual(plan.steps[0].spans, [[1, 2]]);
+  // The next request's, though a step is called the same.
+  go(6, items(['Look', 'in_progress'], ['Test']));
+  assert.deepEqual(plan.finished.map(p => p.steps.length), [4]);
+  // Left half way for something else: kept, with nothing spinning in it.
+  go(7, items(['Other', 'in_progress']));
+  assert.deepEqual(plan.finished[1].steps.map(s => s.status), ['pending', 'pending']);
+  assert.deepEqual(planCards(plan).map(c => c.doneAt), [5000, 7000, 0]);
+  assert.deepEqual(planCards(plan).map(c => c.intro), ['Fixing it.', '', '']);
+});
+
+test('its calls and their answers are left out of the chat', () => {
+  assert.ok(isPlanCall(PLAN, {}));
+  const orphan = answer('x', [{ type: 'text', text: 'Plan updated: step 2 of 3 is in progress.' }]);
+  assert.deepEqual(stripPlanCalls(orphan, new Set()).message.content, []);
+  const other = answer('y', [{ type: 'text', text: 'Planned work' }]);
+  assert.equal(stripPlanCalls(other, new Set()), other);
+});
+
+test('a step tells how many screenshots it saw, and hands over the last ones', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wootonpad-shots-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 's.jsonl');
+  const shot = (id, ...data) => answer(id, data.map(d => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: d } })));
+  fs.writeFileSync(file, [
+    shot('early', 'before'),
+    use('p1', PLAN, items(['Look', 'in_progress'], ['Fix'])),
+    shot('s1', 'a', 'b'),
+    { type: 'user', message: { content: [{ type: 'image', source: { data: 'pasted' } }] } },
+    shot('s2', 'c', 'd'),
+    use('p2', PLAN, { advance: true }),
+    answer('b', 'text'),
+  ].map(r => JSON.stringify(r)).join('\n') + '\n');
+  const src = d => `data:image/png;base64,${d}`;
+  assert.deepEqual(readPlanShots(file, 'p1'), { 'todo:0': { total: 4, last: ['b', 'c', 'd'].map(src) } });
+  assert.deepEqual(readPlanShots(file, 'p1', { stepKey: 'todo:0', keep: Infinity })['todo:0'].last.length, 4);
+  assert.deepEqual(readPlanShots(file, 'nope'), {});
 });

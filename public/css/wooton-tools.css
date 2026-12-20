@@ -27,7 +27,7 @@
   /* Beats `.jsonl-tool-block`'s own margin — the card carries that class so
      the chat view can find it, not to be spaced like a row. */
   margin: 0;
-  padding: var(--space-2) var(--space-3) var(--space-2) calc(var(--space-3) + 3px);
+  padding: var(--space-2) var(--space-4);
   border: var(--border-width-hairline) solid color-mix(in srgb, var(--wtool-accent) 22%, var(--border-subtle));
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--wtool-accent) 5%, transparent);
@@ -93,6 +93,12 @@
    — live, each card is an entry of its own and this never applies. */
 .jsonl-entry > * + .sbx-wtool {
   margin-top: var(--space-2);
+}
+
+/* As wide as the chat's other cards — see .jsonl-toolgroup. */
+.sbx-sdk__body .jsonl-entry > .sbx-wtool {
+  margin-inline: calc(-1 * var(--space-4));
+  border-radius: var(--radius-md);
 }
 
 /* ─── Header ────────────────────────────────────────────────────── */

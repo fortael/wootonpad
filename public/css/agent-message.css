@@ -1,0 +1,65 @@
+/* What another agent told the session — a sub-agent's report, a background
+   task's end. One row with the text folded under it. See renderAgentMessage. */
+
+.sbx-agentmsg {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.sbx-agentmsg__head,
+.sbx-agentmsg__line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  text-align: left;
+}
+
+.sbx-agentmsg__head { cursor: pointer; }
+.sbx-agentmsg__head:hover { background: var(--surface-card-hover); }
+.sbx-agentmsg__head:focus-visible { outline: none; box-shadow: inset var(--shadow-focus-ring); }
+
+.sbx-agentmsg .sb-icon { flex: none; color: var(--text-tertiary); }
+.sbx-agentmsg__head > .sb-icon:last-child { transform: rotate(-90deg); transition: transform var(--duration-fast) var(--ease-standard); }
+.sbx-agentmsg__head[aria-expanded="true"] > .sb-icon:last-child { transform: none; }
+
+.sbx-agentmsg__label { flex: none; font-weight: var(--weight-medium); color: var(--indigo-400); }
+
+.sbx-agentmsg__title,
+.sbx-agentmsg__preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sbx-agentmsg__title { color: var(--text-primary); }
+.sbx-agentmsg__preview { color: var(--text-tertiary); font-style: italic; }
+
+.sbx-agentmsg__facts { flex: none; margin-left: auto; color: var(--text-tertiary); font-size: var(--text-2xs); }
+.sbx-agentmsg.is-failed .sbx-agentmsg__facts { color: var(--status-danger); }
+
+/* A plan can be pages long: it scrolls in its place. */
+.sbx-agentmsg__body {
+  max-height: 60vh;
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--border-subtle);
+  overflow-y: auto;
+}
+
+/* As wide as the other cards — see .jsonl-toolgroup. */
+.sbx-sdk__body .jsonl-entry > .sbx-agentmsg { margin-inline: calc(-1 * var(--space-4)); }
+
+/* A skill's instructions are a row in the run of calls, like a Read. */
+.jsonl-toolgroup > .sbx-agentmsg { border-width: 0; border-radius: 0; }
+.jsonl-toolgroup > * + .sbx-agentmsg { border-top-width: 1px; }
+.jsonl-toolgroup > .sbx-agentmsg > .sbx-agentmsg__head { padding: 5px var(--space-4); }
+.jsonl-toolgroup > .sbx-agentmsg > .sbx-agentmsg__head > .sb-icon:first-child { display: none; }
+.jsonl-toolgroup .sbx-agentmsg__label { color: var(--text-link); font-weight: var(--weight-semibold); }

@@ -26,7 +26,7 @@ const { startHookServer, stopHookServer } = require('./hook-server');
 const { buildHookSettings } = require('./hook-settings');
 const { SessionStatusTracker } = require('./session-status');
 const {
-  readTranscriptWindow, readSessionLandmarks, readSessionPlan, readPlanStep, readSessionChanges,
+  readTranscriptWindow, readTranscriptSince, readSessionLandmarks, readSessionPlan, readPlanStep, readPlanShots, readSessionChanges,
   recordIndexAtTime, forgetTranscript,
 } = require('./transcript-window');
 const { createDockAttention } = require('./dock-attention');
@@ -5506,6 +5506,7 @@ ipcMain.handle('read-session-transcript', (_event, sessionId, opts) => {
   if (!folder) return { error: 'Session not found in cache' };
   const jsonlPath = path.join(sessionProjectsDir(sessionId), folder, sessionId + '.jsonl');
   try {
+    if (Number.isInteger(opts?.since)) return readTranscriptSince(jsonlPath, opts.since);
     return readTranscriptWindow(jsonlPath, {
       before: opts?.before ?? null,
       limit: opts?.limit ?? 50,
@@ -5572,6 +5573,19 @@ ipcMain.handle('session-plan-step', (_event, sessionId, planId, stepKey) => {
     return { ok: true, ...readPlanStep(jsonlPath, planId, stepKey) };
   } catch (err) {
     return { ok: false, error: err.message };
+  }
+});
+
+// --- IPC: session-plan-shots ---
+// The screenshots behind a plan's steps: the last few of each, or with
+// `stepKey` all of that one's.
+ipcMain.handle('session-plan-shots', (_event, sessionId, planId, stepKey) => {
+  const paths = sessionTranscriptPaths(sessionId);
+  if (!paths) return {};
+  try {
+    return readPlanShots(paths.parentPath, planId, stepKey ? { stepKey, keep: Infinity } : {});
+  } catch {
+    return {};
   }
 });
 

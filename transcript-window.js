@@ -47,23 +47,24 @@ const MAX_CACHED_INDEXES = 8;
  * previous window can be handed straight back.
  *
  * @param {Buffer} buf
+ * @param {{ starts: number[], ends: number[], boundaries: number[] }} [known]
+ *   the index of what comes before `from`, added to in place
+ * @param {number} [from]  a line's first byte
  * @returns {{ starts: number[], ends: number[], boundaries: number[] }}
  */
-function indexBuffer(buf) {
-  const starts = [];
-  const ends = [];
+function indexBuffer(buf, known = { starts: [], ends: [], boundaries: [] }, from = 0) {
+  const { starts, ends, boundaries } = known;
   const boundaryBytes = [];
 
-  let at = 0;
+  let at = from;
   let found = 0;
   while ((found = buf.indexOf(BOUNDARY_NEEDLE, at)) !== -1) {
     boundaryBytes.push(found);
     at = found + BOUNDARY_NEEDLE.length;
   }
 
-  let lineStart = 0;
+  let lineStart = from;
   let boundaryCursor = 0;
-  const boundaries = [];
   while (lineStart < buf.length) {
     let lineEnd = buf.indexOf(NEWLINE, lineStart);
     if (lineEnd === -1) lineEnd = buf.length;
@@ -88,7 +89,61 @@ function indexBuffer(buf) {
     lineStart = lineEnd + 1;
   }
 
-  return { starts, ends, boundaries };
+  return known;
+}
+
+/** Bytes before the old end that have to be the same for a file to have grown. */
+const TAIL_CHECK = 256;
+
+/**
+ * Take in what was appended to a file since it was indexed. A session at work
+ * writes every second and its file is tens of megabytes: read and searched over
+ * from the top each time, it held the whole window up for a quarter of a second.
+ *
+ * @returns {boolean} false when the file is not the old one with more at its end
+ */
+function growIndex(entry, filePath, stat) {
+  const old = entry.size;
+  if (!old || stat.size <= old) return false;
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const check = Math.min(TAIL_CHECK, old);
+    const tail = Buffer.alloc(check);
+    fs.readSync(fd, tail, 0, check, old - check);
+    if (!tail.equals(entry.buf.subarray(old - check, old))) return false;
+    // Room to spare, so that the next hundred times need no copy.
+    if (!entry.store || entry.store.length < stat.size) {
+      entry.store = Buffer.allocUnsafeSlow(Math.ceil(stat.size * 1.25) + (1 << 20));
+      entry.buf.copy(entry.store);
+    }
+    let end = old;
+    while (end < stat.size) {
+      const read = fs.readSync(fd, entry.store, end, stat.size - end, end);
+      if (!read) break;
+      end += read;
+    }
+    // A line that was cut short is read again, under the number it had.
+    let from = old;
+    if (entry.buf[old - 1] !== NEWLINE && entry.starts.length) {
+      from = entry.starts.pop();
+      entry.ends.pop();
+      if (entry.boundaries.at(-1) === entry.starts.length) entry.boundaries.pop();
+    }
+    entry.buf = entry.store.subarray(0, end);
+    entry.size = end;
+    entry.mtimeMs = stat.mtimeMs;
+    indexBuffer(entry.buf, entry, from);
+    return true;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** How many of the records are written to the end: the last may not be yet. */
+function wholeRecords(index) {
+  const count = index.starts.length;
+  if (!count || index.buf[index.buf.length - 1] === NEWLINE) return count;
+  return parseRecord(index, count - 1) ? count : count - 1;
 }
 
 /** Read the file and index it, reusing the last index while the file has not moved. */
@@ -97,6 +152,11 @@ function loadIndex(filePath) {
   const cached = indexCache.get(filePath);
   if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
     // Refresh recency so the cap evicts the least recently used file.
+    indexCache.delete(filePath);
+    indexCache.set(filePath, cached);
+    return cached;
+  }
+  if (cached && growIndex(cached, filePath, stat)) {
     indexCache.delete(filePath);
     indexCache.set(filePath, cached);
     return cached;
@@ -130,6 +190,23 @@ function boundaryBelow(boundaries, before) {
     if (boundaries[i] < before) return boundaries[i];
   }
   return -1;
+}
+
+/**
+ * The records from `since` on: what was written after a window was read. A last
+ * line still being written is left for the next call.
+ *
+ * @returns {{ entries: object[], to: number }}
+ */
+function readTranscriptSince(filePath, since) {
+  const index = loadIndex(filePath);
+  const whole = wholeRecords(index);
+  const entries = [];
+  for (let i = Math.max(0, since); i < whole; i++) {
+    const record = parseRecord(index, i);
+    if (record) entries.push(record);
+  }
+  return { entries, to: Math.max(since, whole) };
 }
 
 /**
@@ -282,14 +359,19 @@ function thin(list, max) {
 /** At most this many notches of any one kind — see thin(). */
 const MAX_MARKS_PER_KIND = 90;
 
+/** The marks of a transcript, going on from where the last look left off. */
 function buildLandmarks(index) {
-  const total = index.starts.length;
-  const marks = [];
+  const seen = index.landmarks ||= { to: 0, compacts: [], errors: [], days: [], day: '', marks: [] };
+  const total = wholeRecords(index);
+  if (seen.to === total) return seen.marks;
+  const from = seen.to;
+  seen.to = total;
 
   for (const at of index.boundaries) {
+    if (at < from || at >= total) continue;
     const record = parseRecord(index, at) || {};
     const meta = record.compactMetadata || {};
-    marks.push({
+    seen.compacts.push({
       kind: 'compact',
       index: at,
       timestamp: record.timestamp || null,
@@ -299,30 +381,28 @@ function buildLandmarks(index) {
     });
   }
 
-  const errors = new Set();
-  for (const needle of ERROR_NEEDLES) {
-    for (const at of recordsMatching(index, needle)) errors.add(at);
-  }
-  for (const at of thin([...errors].sort((a, b) => a - b), MAX_MARKS_PER_KIND)) {
-    marks.push({ kind: 'error', index: at, timestamp: recordStamp(index, at) });
-  }
+  const errors = new Set(ERROR_NEEDLES.flatMap(needle => recordsMatching(index, needle, from)).filter(at => at < total));
+  seen.errors.push(...[...errors].sort((a, b) => a - b));
 
   // Days are walked rather than searched: there is no needle for "the first
   // record of a Tuesday", and reading one bounded field per record is cheap
   // next to the searches above. The first day is not a mark — a session
   // starting is not a day changing.
-  let day = '';
-  for (let at = 0; at < total; at++) {
+  for (let at = from; at < total; at++) {
     const ms = recordTime(index, at);
     if (!Number.isFinite(ms)) continue;
     const key = localDay(ms);
-    if (key === day) continue;
-    if (day) marks.push({ kind: 'day', index: at, timestamp: new Date(ms).toISOString() });
-    day = key;
+    if (key === seen.day) continue;
+    if (seen.day) seen.days.push({ kind: 'day', index: at, timestamp: new Date(ms).toISOString() });
+    seen.day = key;
   }
 
-  marks.sort((a, b) => a.index - b.index);
-  return marks;
+  seen.marks = [
+    ...seen.compacts,
+    ...thin(seen.errors, MAX_MARKS_PER_KIND).map(at => ({ kind: 'error', index: at, timestamp: recordStamp(index, at) })),
+    ...seen.days,
+  ].sort((a, b) => a.index - b.index);
+  return seen.marks;
 }
 
 /**
@@ -336,8 +416,7 @@ function buildLandmarks(index) {
  */
 function readSessionLandmarks(filePath) {
   const index = loadIndex(filePath);
-  if (!index.landmarks) index.landmarks = buildLandmarks(index);
-  return { total: index.starts.length, marks: index.landmarks };
+  return { total: index.starts.length, marks: buildLandmarks(index) };
 }
 
 /**
@@ -380,7 +459,7 @@ function recordIndexAtTime(filePath, ms) {
   return { index: low, total };
 }
 
-const PLAN_NEEDLES = ['TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList']
+const PLAN_NEEDLES = ['TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'mcp__ccd_turn__update_plan', 'mcp__ccd_turn__wrap_up']
   .map(name => Buffer.from(`"name":"${name}"`));
 /** How far below a call its answer is looked for. Answers follow within a few. */
 const PLAN_RESULT_REACH = 50;
@@ -396,39 +475,31 @@ const PLAN_RESULT_REACH = 50;
  */
 function readSessionPlan(filePath) {
   const index = loadIndex(filePath);
-  if (index.plan) return index.plan;
-
-  const wanted = new Set();
-  for (const needle of PLAN_NEEDLES) {
-    for (const at of recordsMatching(index, needle)) wanted.add(at);
-  }
-  const uses = [...wanted].sort((a, b) => a - b);
-  const records = [];
-  for (const at of uses) {
-    const record = parseRecord(index, at);
-    if (!record) continue;
-    records.push([at, record]);
-    const blocks = record.message?.content;
-    if (!Array.isArray(blocks)) continue;
-    for (const block of blocks) {
-      if (block?.type !== 'tool_use' || !block.id) continue;
-      const needle = Buffer.from(`"tool_use_id":"${block.id}"`);
-      const last = Math.min(index.starts.length, at + 1 + PLAN_RESULT_REACH);
-      for (let i = at + 1; i < last; i++) {
-        if (wanted.has(i)) continue;
-        if (index.buf.subarray(index.starts[i], index.ends[i]).indexOf(needle) === -1) continue;
-        const answer = parseRecord(index, i);
-        if (answer) records.push([i, answer]);
-        wanted.add(i);
-        break;
+  const seen = index.plan ||= { to: 0, plan: createPlan(), asked: new Set(), waiting: new Map() };
+  const total = wholeRecords(index);
+  if (seen.to < total) {
+    const calls = new Set(PLAN_NEEDLES.flatMap(needle => recordsMatching(index, needle, seen.to)));
+    for (let at = seen.to; at < total; at++) {
+      // An answer is told by the id of its call, and only near it.
+      let answered = null;
+      for (const [id, asked] of seen.waiting) {
+        if (at - asked.at > PLAN_RESULT_REACH) { seen.waiting.delete(id); continue; }
+        if (index.buf.subarray(index.starts[at], index.ends[at]).includes(asked.needle)) { answered = id; break; }
+      }
+      if (!answered && !calls.has(at)) continue;
+      const record = parseRecord(index, at);
+      if (!record) continue;
+      foldEntry(seen.plan, record, at);
+      if (answered) seen.waiting.delete(answered);
+      for (const id of seen.plan.calls.keys()) {
+        if (seen.asked.has(id)) continue;
+        seen.asked.add(id);
+        seen.waiting.set(id, { at, needle: Buffer.from(`"tool_use_id":"${id}"`) });
       }
     }
+    seen.to = total;
   }
-  records.sort((a, b) => a[0] - b[0]);
-  const plan = createPlan();
-  for (const [at, record] of records) foldEntry(plan, record, at);
-  index.plan = serializePlan(plan);
-  return index.plan;
+  return serializePlan(seen.plan);
 }
 
 /** The most records one step's work is read from; the rest is in the chat. */
@@ -455,6 +526,53 @@ function readPlanStep(filePath, planId, stepKey) {
     }
   }
   return { entries: stepEntries(records), truncated };
+}
+
+const PICTURE_NEEDLE = Buffer.from('"type":"image"');
+
+/** The pictures in a record's tool answers, as addresses an `img` can show. */
+function picturesOf(record) {
+  const blocks = record?.message?.content;
+  if (record?.type !== 'user' || record.isSidechain || !Array.isArray(blocks)) return [];
+  return blocks
+    .filter(b => b?.type === 'tool_result' && Array.isArray(b.content))
+    .flatMap(b => b.content)
+    .filter(b => b?.type === 'image' && b.source?.data)
+    .map(b => `data:${b.source.media_type || 'image/jpeg'};base64,${b.source.data}`);
+}
+
+/**
+ * What Claude was shown during the steps of a plan: how many pictures, and the
+ * last `keep` of them.
+ *
+ * @param {string} [stepKey]  only this step
+ * @returns {Record<string, { total: number, last: string[] }>} by step key,
+ *   without the steps that had none
+ */
+function readPlanShots(filePath, planId, { stepKey = null, keep = 3 } = {}) {
+  const { finished, ...current } = readSessionPlan(filePath);
+  const plan = [...finished, current].find(p => p.id === planId);
+  const index = loadIndex(filePath);
+  const pictures = index.pictures ||= { to: 0, at: [] };
+  const whole = wholeRecords(index);
+  pictures.at.push(...recordsMatching(index, PICTURE_NEEDLE, pictures.to).filter(at => at < whole));
+  pictures.to = whole;
+  const out = {};
+  for (const step of plan?.steps || []) {
+    if (stepKey && step.key !== stepKey) continue;
+    let total = 0;
+    let last = [];
+    for (const [from, to] of step.spans) {
+      for (const at of pictures.at) {
+        if (at < from || (to !== null && at > to)) continue;
+        const found = picturesOf(parseRecord(index, at));
+        total += found.length;
+        last = [...last, ...found].slice(Math.max(0, last.length + found.length - keep));
+      }
+    }
+    if (total) out[step.key] = { total, last };
+  }
+  return out;
 }
 
 const USER_NEEDLE = Buffer.from('"type":"user"');
@@ -575,9 +693,11 @@ function forgetTranscript(filePath) {
 
 module.exports = {
   readTranscriptWindow,
+  readTranscriptSince,
   readSessionLandmarks,
   readSessionPlan,
   readPlanStep,
+  readPlanShots,
   readSessionChanges,
   recordIndexAtTime,
   forgetTranscript,

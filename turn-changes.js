@@ -141,7 +141,7 @@ function changeCards({ turns, edits, plans = [] }) {
     if (!turn.endedAt) return;
     const nextAt = turns[i + 1]?.at || 0;
     const until = nextAt || Infinity;
-    const done = plans.filter(p => p.steps.length >= MIN_STEPS && p.doneAt >= turn.at && p.doneAt < until);
+    const done = plans.filter(p => p.steps.length >= MIN_STEPS && p.steps.every(s => s.status === 'completed') && p.doneAt >= turn.at && p.doneAt < until);
     const from = Math.min(turn.at, ...done.map(p => p.startedAt || turn.at));
     const files = sumFiles(edits.filter(e => e.at >= from && e.at < until).flatMap(e => e.files));
     if (!files.length) return;

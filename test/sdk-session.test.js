@@ -247,7 +247,7 @@ test('a refused remote control says why, and an SDK without it is not called', a
   old.end();
 });
 
-test('a prompt from the phone is shown; echoes of our own and of nobody are not', async () => {
+test('a prompt from the phone is shown; a sub-agent too; echoes of our own and of nobody are not', async () => {
   const s = await fakeSession('remote-4');
   s.sdkSession.sendSdkInput('remote-4', 'from here');
   const own = await s.nextPrompt();
@@ -256,7 +256,8 @@ test('a prompt from the phone is shown; echoes of our own and of nobody are not'
   await s.emit(echo({ uuid: 'a', isSynthetic: true }));
   await s.emit(echo({ uuid: 'b', origin: { kind: 'task-notification' } }));
   await s.emit(echo({ uuid: 'phone', origin: { kind: 'human' } }));
-  assert.deepEqual(s.seen.map(m => m.uuid), ['phone']);
+  await s.emit(echo({ uuid: 'agent', isSynthetic: true, origin: { kind: 'peer', from: 'a1' }, message: { role: 'user', content: '<agent-message from="a1">\nDone\n</agent-message>' } }));
+  assert.deepEqual(s.seen.map(m => m.uuid), ['phone', 'agent']);
   s.end();
 });
 

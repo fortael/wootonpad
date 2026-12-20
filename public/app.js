@@ -1419,6 +1419,7 @@ window.api.onLaunchProjectSession((projectPath, continueSession) => {
 let projectsChangedTimer = null;
 let projectsChangedWhileAway = false;
 window.api.onProjectsChanged(() => {
+  window.dispatchEvent(new Event('sessions-changed'));
   if (pendingAccountSwitch) {
     pendingAccountSwitch = false;
     if (window.vueStore) window.vueStore.accountSwitching = false;

@@ -281,6 +281,7 @@ import {
   applyToolResult, collapseToolBlock, refreshDayMarkers, refreshStamps, dayKey,
   adoptOrphanResults,
   mergeSlashOutput, renderUserPrompt,
+  noteLaunchedAgent,
 } from '../message-render.js';
 import {
   paintRecords, paintStep, settleRows, placePlanCards, scrollToEnd, BOTTOM,
@@ -602,9 +603,18 @@ function readScroll() {
   viewSpan.value = next;
 }
 
+// Until the reader does something, the view belongs at the end: what comes in
+// after the rows — a picture, the plan's card — pushes the end down, and that
+// is not somebody scrolling up.
+let readerMoved = false;
+const READER_EVENTS = ['wheel', 'touchmove', 'pointerdown', 'keydown'];
+const noteReader = () => { readerMoved = true; };
+
 function stickBottom() {
   const el = bodyRef.value;
-  if (pinned && el) el.scrollTop = BOTTOM;
+  if (!el || !(pinned || !readerMoved)) return;
+  pinned = true;
+  el.scrollTop = BOTTOM;
 }
 
 // The working indicator, the current plan and the two paragraphs being streamed
@@ -1025,6 +1035,7 @@ function handle(message) {
     });
   }
   if (message?.type === 'assistant' || message?.type === 'user') foldPlan(message);
+  if (message?.type === 'user' || /^task_(started|updated)$/.test(message?.subtype || '')) noteLaunchedAgent(message);
   if (!bodyRef.value) return;
   const items = normalize(stripPlanCalls(message, planCallIds));
 
@@ -2348,10 +2359,12 @@ async function loadHistory() {
     if (sessionId.value !== id) return;          // switched away mid-read
     if (result?.error) return;
 
+    readerMoved = false;
     historyFrom = result.from;
     historyHasMore = !!result.hasMore;
     historyCompact = result.compact || null;
     historyTotal.value = result.total || 0;
+    followedTo = historyTotal.value;
     paintedRuns.value = result.to > result.from ? [{ from: result.from, to: result.to }] : [];
 
     // The same entries carry what the session was last running as.
@@ -2375,6 +2388,51 @@ async function loadHistory() {
     loadingHistory.value = false;
     applyControls([]);
   }
+}
+
+// ── A session at work somewhere else ──────────────────────────────
+//
+// One open here may be running in the Claude desktop app or a terminal. Nothing
+// of that comes over this view's stream; it is only in the file. Each record
+// says which program wrote it, so what is read off the file is the others'
+// alone — this app's own have been drawn as they came.
+
+const OWN_ENTRYPOINT = 'sdk-ts';
+const FOLLOW_MS = 2000;
+/** How far down the file has been looked at; null until the history is read. */
+let followedTo = null;
+let followTimer = 0;
+
+function followSoon() {
+  // Not put off by the next write: a session at work is never quiet.
+  if (!followTimer) followTimer = setTimeout(() => { followTimer = 0; followElsewhere(); }, FOLLOW_MS);
+}
+
+async function followElsewhere() {
+  const id = sessionId.value;
+  if (!id || followedTo === null || !bodyRef.value) return;
+  const since = followedTo;
+  const res = await window.api.readSessionTranscript(id, { since }).catch(() => null);
+  if (sessionId.value !== id || followedTo !== since || !res?.entries?.length) return;
+  followedTo = res.to;
+  const foreign = res.entries.filter(e => e.entrypoint && e.entrypoint !== OWN_ENTRYPOINT);
+  if (!foreign.length) return;
+  // An answer to a call already on screen goes into its row.
+  const fresh = foreign.map((entry) => {
+    const blocks = entry.message?.content;
+    if (entry.type !== 'user' || !Array.isArray(blocks)) return entry;
+    const left = blocks.filter(b => b?.type !== 'tool_result'
+      || !settleTool(b.tool_use_id, { content: b.content || '', isError: b.is_error === true }));
+    return left.length === blocks.length ? entry : { ...entry, message: { ...entry.message, content: left } };
+  });
+  // Read against the file before drawing: plan calls are taken out of the rows.
+  if (foreign.some(e => e.type === 'assistant' && stripPlanCalls(e, null) !== e)) loadPlan();
+  append(renderWindow(fresh));
+  planRevision.value++;
+  historyTotal.value = Math.max(historyTotal.value, res.to);
+  const last = paintedRuns.value.at(-1);
+  if (last) paintedRuns.value = [...paintedRuns.value.slice(0, -1), { ...last, to: res.to }];
+  loadChanges();
 }
 
 /**
@@ -2599,6 +2657,10 @@ async function releaseOldMessages() {
 }
 
 onMounted(() => {
+  window.addEventListener('sessions-changed', followSoon);
+  for (const name of READER_EVENTS) bodyRef.value?.parentElement.addEventListener(name, noteReader, { capture: true, passive: true });
+  // `load` does not bubble.
+  bodyRef.value?.addEventListener('load', stickBottom, true);
   // Panes a mod opened before this view mounted were pushed to nobody.
   refreshPanes(sessionId.value);
   // This view is keyed by session id, so it is torn down and rebuilt on every
@@ -2703,6 +2765,8 @@ onBeforeUnmount(() => {
   clearInterval(whenTimer);
   whenTimer = 0;
   composerWatch?.disconnect();
+  window.removeEventListener('sessions-changed', followSoon);
+  clearTimeout(followTimer);
   for (const off of subscriptions) off?.();
   subscriptions.length = 0;
   topEl = null;

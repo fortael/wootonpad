@@ -74,6 +74,7 @@ contextBridge.exposeInMainWorld('api', {
   sessionLandmarks: (sessionId) => ipcRenderer.invoke('session-landmarks', sessionId),
   sessionPlan: (sessionId) => ipcRenderer.invoke('session-plan', sessionId),
   sessionChanges: (sessionId) => ipcRenderer.invoke('session-changes', sessionId),
+  sessionPlanShots: (sessionId, planId, stepKey) => ipcRenderer.invoke('session-plan-shots', sessionId, planId, stepKey),
   sessionPlanStep: (sessionId, planId, stepKey) => ipcRenderer.invoke('session-plan-step', sessionId, planId, stepKey),
   // Which record a moment in time is, so a chat that has released its oldest
   // messages knows where to page from.

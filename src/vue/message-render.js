@@ -23,6 +23,7 @@ import {
 import { isServiceTool, describeMcpCall, describeToolNames, readableResult } from './mcp-tools.js';
 import { LUCIDE } from './lucide-icons.js';
 import { isInterruptLine } from './turn-start.js';
+import { agentEnvelope, launchedAgent, injectedText, finishedTask } from './agent-message.js';
 
 // ── Helpers ───────────────────────────────────────────────────────
 function escHtml(str) {
@@ -31,8 +32,11 @@ function escHtml(str) {
 
 function renderJsonlText(text) {
   if (window.marked) {
-    const escaped = text.replace(/<(\/?[a-zA-Z][a-zA-Z0-9_-]*(?:\s[^>]*)?\/?)\>/g, '&lt;$1&gt;');
-    return window.marked.parse(escaped);
+    // A tag is text here. Put aside as characters markdown leaves alone and
+    // escaped after it: escaped before, one in code came out escaped twice.
+    const marked = text.replace(/[\uE000\uE001]/g, '')
+      .replace(/<(\/?[a-zA-Z][a-zA-Z0-9_-]*(?:\s[^>]*)?\/?)\>/g, '\uE000$1\uE001');
+    return window.marked.parse(marked).replace(/\uE000/g, '&lt;').replace(/\uE001/g, '&gt;');
   }
   let html = escHtml(text);
   html = html.replace(/```(\w*)\n([\s\S]*?)```/g, '<pre class="jsonl-code-block"><code>$2</code></pre>');
@@ -138,14 +142,26 @@ function setRichText(el, text) {
 // HTML and rebuilt when it is opened — see collapseToolBlock. A handler bound
 // to the node itself does not survive that round trip; a rule matching on the
 // class does.
-function openLightbox(src) {
+function openLightbox(src, all = [src]) {
   if (!src) return;
+  let at = Math.max(0, all.indexOf(src));
   const overlay = document.createElement('div');
   overlay.className = 'jsonl-screenshot-fullscreen';
   const full = document.createElement('img');
   full.src = src;
   overlay.appendChild(full);
-  overlay.onclick = () => overlay.remove();
+  const onKey = (event) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    if (!step && event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!step) { close(); return; }
+    at = (at + step + all.length) % all.length;
+    full.src = all[at];
+  };
+  const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey, true); };
+  overlay.onclick = close;
+  document.addEventListener('keydown', onKey, true);
   document.body.appendChild(overlay);
 }
 
@@ -156,6 +172,13 @@ function onRendererClick(event) {
   const copy = target.closest('.jsonl-code__copy');
   if (copy) {
     copyCodeBlock(copy);
+    return;
+  }
+
+  const shot = target.closest('.jsonl-tool-shot');
+  if (shot) {
+    const all = shotsOf(shot.closest('.jsonl-tool-block'));
+    openLightbox(all[Number(shot.dataset.shot)], all);
     return;
   }
 
@@ -195,6 +218,14 @@ function onRendererClick(event) {
       window.__sb?.openProjectByPath?.(project);
       return;
     }
+  }
+
+  const agentHead = target.closest('.sbx-agentmsg__head');
+  if (agentHead) {
+    const open = agentHead.getAttribute('aria-expanded') !== 'true';
+    agentHead.setAttribute('aria-expanded', String(open));
+    agentHead.nextElementSibling.hidden = !open;
+    return;
   }
 
   // makeCollapsible's own header: the body is its next sibling.
@@ -312,7 +343,8 @@ function collapseToolBlock(el) {
 
   el.classList.add('jsonl-tool-block--foldable');
   stashToolBody(el, body);
-  header.onclick = () => {
+  header.onclick = (event) => {
+    if (event.target.closest?.('.jsonl-tool-shots')) return;
     const folded = foldedBodies.get(el);
     if (folded) unstashToolBody(el, folded);
     else {
@@ -1501,6 +1533,9 @@ const toolRenderers = {
   // Not a web call, but the same gesture: go and find out what is available
   // before using it. `select:` queries name the tools outright and read better
   // without the prefix.
+  Skill(input) {
+    return toolBlock(WEB_COLOR, 'Skill', '<code>' + escHtml(input.skill || '') + '</code>', null);
+  },
   ToolSearch(input) {
     const query = String(input.query || '');
     const select = query.startsWith('select:');
@@ -1983,7 +2018,61 @@ function applyToolResult(toolEl, data) {
   withToolContent(toolEl, (body) => renderToolResult(content, body));
   if (isError) markToolFailed(toolEl, content);
   markToolWeight(toolEl, content);
+  markToolShots(toolEl);
   return isError;
+}
+
+// ── What a call was shown ─────────────────────────────────────────
+//
+// A screenshot is the one answer worth seeing without opening the row: small
+// copies of the last few sit on it, as in the official client.
+
+const SHOTS_SHOWN = 3;
+const SHOT_PX = 80;   // twice the height it is drawn at
+
+/** The pictures in a call's answer, whether the row is open or folded. */
+function shotsOf(toolEl) {
+  return toolEl ? withToolContent(toolEl, body => Array.from(body.querySelectorAll('img'), img => img.getAttribute('src'))) : [];
+}
+
+/** A copy of its own size: the row must not hold every picture a second time. */
+async function shrink(src) {
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  const scale = Math.min(1, SHOT_PX / img.naturalHeight);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+  canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/webp', 0.7);
+}
+
+function markToolShots(toolEl) {
+  const header = toolEl?.querySelector?.('.jsonl-tool-header');
+  if (!header) return;
+  const all = shotsOf(toolEl);
+  header.querySelector('.jsonl-tool-shots')?.remove();
+  if (!all.length) return;
+  const strip = document.createElement('span');
+  strip.className = 'jsonl-tool-shots';
+  const from = Math.max(0, all.length - SHOTS_SHOWN);
+  if (from) strip.append(`+${from}`);
+  for (let i = from; i < all.length; i++) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'jsonl-tool-shot';
+    button.dataset.shot = String(i);
+    button.setAttribute('aria-label', `Open picture ${i + 1} of ${all.length}`);
+    strip.appendChild(button);
+    shrink(all[i]).then((small) => {
+      const img = document.createElement('img');
+      img.alt = '';
+      img.src = small;
+      button.appendChild(img);
+    }).catch(() => button.remove());   // not a picture this browser can read
+  }
+  header.insertBefore(strip, header.querySelector('.jsonl-tool-weight, .jsonl-tool-took'));
 }
 
 // ── An answer whose call is not on screen ─────────────────────────
@@ -2170,6 +2259,7 @@ function adoptOrphanResults(container) {
       return target.textContent || '';
     });
     if (orphan.dataset.orphanError) markToolFailed(call, text);
+    markToolShots(call);
     if (!call.classList.contains('jsonl-tool-block--foldable')) collapseToolBlock(call);
 
     // The block was wrapped in an entry of its own; an entry with nothing left
@@ -2177,6 +2267,22 @@ function adoptOrphanResults(container) {
     const entry = orphan.parentElement;
     orphan.remove();
     if (entry?.classList.contains('jsonl-entry') && !entry.children.length) entry.remove();
+  }  joinToolRuns(container);
+}
+
+/**
+ * One run of calls, one frame: what stood between two halves of it — a loose
+ * answer since given back, the edge of a page of history — is gone. Into the
+ * later half: it is the one a page loaded above is held in place by, and the
+ * one that says when the run ended.
+ */
+function joinToolRuns(container) {
+  for (const entry of Array.from(container.children)) {
+    const group = groupOfEntry(entry);
+    const next = group && groupOfEntry(entry.nextElementSibling);
+    if (!next) continue;
+    next.prepend(...group.childNodes);
+    entry.remove();
   }
 }
 
@@ -2352,6 +2458,67 @@ function renderNotice(item) {
   return el;
 }
 
+/** Agent's id → what it was sent to do, for its report to be called by. */
+const agentTitles = new Map();
+
+/** Tasks the stream has said are running on their own. */
+const backgroundTasks = new Set();
+
+function noteLaunchedAgent(entry) {
+  if (entry?.subtype === 'task_started') {
+    if (entry.is_backgrounded) backgroundTasks.add(entry.task_id);
+    if (entry.task_type !== 'local_agent') return;
+  }
+  // Sent to the background while it ran.
+  if (entry?.subtype === 'task_updated' && entry.patch?.is_backgrounded) backgroundTasks.add(entry.task_id);
+  const agent = launchedAgent(entry);
+  if (agent) agentTitles.set(agent.id, agent.title);
+}
+
+const AGENT_MESSAGE_LABELS = { report: 'Subagent report', task: 'Background task', message: 'Message from a session', injected: 'Instructions' };
+const AGENT_MESSAGE_ICONS = { task: 'terminal', injected: 'file-text' };
+
+/**
+ * What another agent told this session — see agent-message.js. Not the user's
+ * message, whatever the transcript says: a row on Claude's side, with the text
+ * folded under it.
+ */
+function renderAgentMessage(msg, at) {
+  const el = document.createElement('div');
+  el.className = 'jsonl-entry jsonl-assistant';
+  el.appendChild(renderAgentCard(msg));
+  appendWhen(el, at);
+  return el;
+}
+
+function renderAgentCard(msg) {
+  const card = wtoolPart('div', `sbx-agentmsg${msg.status === 'failed' ? ' is-failed' : ''}`);
+  // One with nothing under it is a line, not a control.
+  const head = wtoolPart(msg.body ? 'button' : 'div', msg.body ? 'sbx-agentmsg__head' : 'sbx-agentmsg__line');
+  const title = msg.title || agentTitles.get(msg.from) || '';
+  if (msg.from && msg.title) agentTitles.set(msg.from, msg.title);
+  head.append(makeIcon(AGENT_MESSAGE_ICONS[msg.kind] || 'bot', 13), wtoolPart('span', 'sbx-agentmsg__label', AGENT_MESSAGE_LABELS[msg.kind]));
+  if (title) head.append(wtoolPart('span', 'sbx-agentmsg__title', title));
+  else if (msg.body) head.append(wtoolPart('span', 'sbx-agentmsg__preview', previewLine(msg.body, 140)));
+  const facts = [
+    msg.status && msg.status !== 'completed' ? msg.status : '',
+    msg.tokens ? `${Math.round(msg.tokens / 1000)}k tokens` : '',
+    msg.durationMs < 60000 ? (msg.durationMs && formatDuration(msg.durationMs)) : `${Math.round(msg.durationMs / 60000)}m`,
+  ].filter(Boolean).join(' · ');
+  if (facts) head.append(wtoolPart('span', 'sbx-agentmsg__facts', facts));
+  card.appendChild(head);
+  if (msg.body) {
+    head.type = 'button';
+    head.setAttribute('aria-expanded', 'false');
+    head.append(makeIcon('chevron-down', 12));
+    const body = wtoolPart('div', 'sbx-agentmsg__body jsonl-text');
+    setRichText(body, msg.body);
+    body.hidden = true;
+    card.appendChild(body);
+  }
+  return card;
+}
+
 /**
  * Where a turn was stopped. The CLI writes it down as something the user said;
  * it is something they did.
@@ -2386,6 +2553,11 @@ function renderViewItems(items, toolResults, opts) {
           frag.appendChild(renderStopped(at));
           break;
         }
+        const fromAgent = item.role === 'user' && agentEnvelope(item.text);
+        if (fromAgent) {
+          if (fromAgent.kind !== 'receipt') frag.appendChild(renderAgentMessage(fromAgent, at));
+          break;
+        }
         // Live, a slash command arrives as its envelopes — the caveat, the
         // invocation, then the output, each its own message. The same three
         // records mergeLocalCommandEntries folds together when read off disk.
@@ -2401,6 +2573,11 @@ function renderViewItems(items, toolResults, opts) {
           const entry = asEntry(block);
           appendWhen(entry, at);
           frag.appendChild(entry);
+          break;
+        }
+        if (item.injected) {
+          const injected = injectedText(item.text);
+          if (injected) openToolGroup(frag).appendChild(renderAgentCard(injected));
           break;
         }
         const el = document.createElement('div');
@@ -2511,6 +2688,12 @@ function renderViewItems(items, toolResults, opts) {
       }
       case 'memory':
         frag.appendChild(renderMemory(item));
+        break;
+      case 'task_end':
+        // One that was waited for has its answer in its call.
+        if (backgroundTasks.delete(item.message.task_id)) {
+          frag.appendChild(renderAgentMessage(finishedTask(item.message, agentTitles.get(item.message.task_id)), at));
+        }
         break;
       case 'notice':
         frag.appendChild(renderNotice(item));
@@ -2634,6 +2817,30 @@ function renderJsonlEntry(entry, toolResultMap, opts) {
 
   if (role === 'user' && contentBlocks.length === 1 && isInterruptLine(contentBlocks[0]?.text)) {
     const el = renderStopped(opts?.timestamps ? ts : null);
+    if (ts) el.dataset.ts = String(new Date(ts).getTime());
+    return el;
+  }
+
+  if (role === 'user') noteLaunchedAgent(entry);
+  // A person may paste one of these; the record says when it was a person.
+  const only = role === 'user' && contentBlocks.length === 1 && contentBlocks[0]?.type === 'text' ? contentBlocks[0] : null;
+  let fromAgent = only && entry.origin?.kind !== 'human' && agentEnvelope(only.text);
+  // A picture's record is meta too, and a command's output is drawn as one.
+  if (!fromAgent && only && entry.isMeta && !only._localCmd && !/^\s*\[Image: source:/.test(only.text || '')) {
+    fromAgent = injectedText(only.text);
+    if (!fromAgent) return null;
+  }
+  if (fromAgent?.kind === 'receipt') return null;
+  if (fromAgent) {
+    let el;
+    if (fromAgent.kind === 'injected') {
+      // A skill's text follows the call that asked for it: a row of that run.
+      el = document.createElement('div');
+      openToolGroup(el).appendChild(renderAgentCard(fromAgent));
+      el = el.firstElementChild;
+    } else {
+      el = renderAgentMessage(fromAgent, opts?.timestamps ? ts : null);
+    }
     if (ts) el.dataset.ts = String(new Date(ts).getTime());
     return el;
   }
@@ -2765,6 +2972,6 @@ function renderJsonlEntry(entry, toolResultMap, opts) {
 }
 
 
-export { renderJsonlEntry };
+export { renderJsonlEntry, noteLaunchedAgent, shrink, openLightbox };
 
 export { renderViewItems };

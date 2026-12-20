@@ -11,6 +11,14 @@
   border-radius: var(--radius-md);
 }
 
+/* What the whole of it is for. */
+.sbx-plan__intro {
+  margin-bottom: var(--space-2);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
 .sbx-plan__step { color: var(--text-tertiary); }
 
 .sbx-plan__row {
@@ -27,6 +35,10 @@
   line-height: 1.5;
   text-align: left;
 }
+
+/* The step, and its screenshots against the right edge. */
+.sbx-plan__line { display: flex; align-items: center; gap: var(--space-3); }
+.sbx-plan__line .sbx-plan__row { flex: 1; min-width: 0; width: auto; }
 
 button.sbx-plan__row { cursor: pointer; }
 button.sbx-plan__row:hover { color: var(--text-primary); }

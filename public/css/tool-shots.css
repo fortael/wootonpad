@@ -1,0 +1,30 @@
+/* Screenshots a call came back with, small, on its row — see markToolShots. */
+
+.jsonl-tool-shots {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  flex: none;
+  gap: 4px;
+  margin: -3px 0 -3px auto;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+}
+
+/* They have claimed the slack; what follows sits next to them. */
+.jsonl-tool-shots ~ .jsonl-tool-weight,
+.jsonl-tool-shots ~ .jsonl-tool-took { margin-left: 0; }
+
+.jsonl-tool-shot {
+  width: 34px;
+  height: 21px;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--surface-card);
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.jsonl-tool-shot:hover { border-color: var(--border-strong, var(--text-tertiary)); }
+.jsonl-tool-shot:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
+.jsonl-tool-shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
