@@ -56,6 +56,7 @@ const { createEditorLauncher } = require('./editor-launcher');
 const sessionHandover = require('./session-handover');
 const { createWorktrees } = require('./worktrees');
 const { turnMark } = require('./turn-changes');
+const { createDesktopArchive, desktopSessionsDir } = require('./desktop-archive');
 const chatAgent = require('./chat-agent');
 const { toolPolicy, sdkToolRules } = require('./tool-policy');
 const projectFiles = require('./project-files');
@@ -6421,6 +6422,16 @@ async function startProjectsWatchers() {
   }
 }
 
+const desktopArchive = createDesktopArchive({
+  fs,
+  dir: desktopSessionsDir({ platform: process.platform, home: os.homedir(), env: process.env }),
+  load: () => getSetting('desktopArchived'),
+  save: seen => setSetting('desktopArchived', seen),
+  setArchived: (id, archived) => setArchived(id, archived ? 1 : 0),
+  onChange: () => notifyRendererProjectsChanged(),
+  log,
+});
+
 // --- IPC: app version ---
 ipcMain.handle('get-app-version', () => app.getVersion());
 
@@ -6441,6 +6452,7 @@ app.whenReady().then(() => {
   applyTraySetting();
   buddyMcp.restore();
   startProjectsWatchers();
+  desktopArchive.start();
   startActiveProjectPolling();
   usageStats.start();
 
@@ -6523,6 +6535,7 @@ app.on('before-quit', () => {
   shutdownAllMcp();
   stopHookServer();
   buddyMcp.stop();
+  desktopArchive.stop();
   sdkSession.stopAllSdkSessions();
 
   // Close filesystem watcher
