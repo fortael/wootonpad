@@ -141,6 +141,9 @@ contextBridge.exposeInMainWorld('api', {
   getProjectGitCache: (projectPath) => ipcRenderer.invoke('get-project-git-cache', projectPath),
   // Working-tree diff only — cheap enough to poll. See main.js.
   getProjectChanges: (projectPath) => ipcRenderer.invoke('get-project-changes', projectPath),
+  externalEditors: (projectPath) => ipcRenderer.invoke('external-editors', projectPath),
+  chooseExternalEditor: (projectPath, id) => ipcRenderer.invoke('choose-external-editor', projectPath, id),
+  openInExternalEditor: (projectPath, id, filePath) => ipcRenderer.invoke('open-in-external-editor', projectPath, id, filePath),
   getFileDiff: (projectPath, filePath) => ipcRenderer.invoke('get-file-diff', projectPath, filePath),
   gitBranches: (projectPath) => ipcRenderer.invoke('git-branches', projectPath),
   gitCheckout: (projectPath, branch) => ipcRenderer.invoke('git-checkout', projectPath, branch),

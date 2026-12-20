@@ -244,6 +244,7 @@
                   @click="removeServer(s)"
                 ><SbIcon name="trash-2" :size="13" tone="muted" /></button>
               </div>
+              <div v-if="serverAbout(s)" class="acct-mcp__target acct-mcp__target--text">{{ serverAbout(s) }}</div>
               <div class="acct-mcp__target" :title="serverTarget(s)">{{ serverTarget(s) }}</div>
               <div v-if="s.env.length || s.headers.length" class="acct-mcp__meta">
                 <span v-for="p in [...s.headers, ...s.env]" :key="p.key" class="acct-mcp__pair">
@@ -706,6 +707,8 @@ const accountServers = computed(() => allServers.value.filter(s => s.scope !== '
 // Buddy's own server, added to this account like any other — buddy-mcp.js.
 const buddyServer = computed(() => accountServers.value.find(s =>
   s.name === 'wooton' && /^http:\/\/127\.0\.0\.1:/.test(s.url || '')));
+// What a server is for: Buddy's is known, any other says it when checked.
+const serverAbout = s => s.description || statuses.value[s.id]?.serverInfo?.description || '';
 const buddyBusy = ref(false);
 const buddyResult = ref(null);
 

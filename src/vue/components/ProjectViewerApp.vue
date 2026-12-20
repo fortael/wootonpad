@@ -13,6 +13,20 @@
           <span class="pv-nav-filepath">{{ overlayPath }}</span>
         </span>
         <template v-if="activeDiff">
+          <span v-if="gitMessage" class="pv-git-msg" :class="{ error: gitError }">{{ gitMessage }}</span>
+          <div class="pv-diff-modes" role="group" aria-label="Diff view">
+            <button
+              v-for="m in DIFF_MODES"
+              :key="m.id"
+              type="button"
+              class="pv-diff-mode"
+              :class="{ 'is-active': diffMode === m.id }"
+              :aria-pressed="diffMode === m.id"
+              :title="m.title"
+              @click="setDiffMode(m.id)"
+            >{{ m.label }}</button>
+          </div>
+          <EditorPicker :external="external" :file="activeDiff.filePath" @error="showGitMsg($event, true)" />
           <div class="pv-nav-arrows">
             <button class="pv-nav-btn" @click="prevFile" :disabled="currentFileIndex <= 0" title="Previous file">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
@@ -147,6 +161,7 @@
                 <div class="pv-card-title">
                   <span>Uncommitted changes</span>
                   <span class="pv-count-badge">{{ detail.changedFiles.length }}</span>
+                  <EditorPicker :external="external" @error="showGitMsg($event, true)" />
                 </div>
                 <div class="pv-file-list">
                   <!-- Same tree the session side panel draws — see
@@ -154,6 +169,7 @@
                   <ChangeTree
                     :files="detail.changedFiles"
                     :untracked="untrackedFiles"
+                    :open-untracked="!!external.editor"
                     :hidden-count="hiddenNoise"
                     :loading-file="loadingFile || ''"
                     :busy="gitBusy"
@@ -548,6 +564,8 @@ import SbIcon from './SbIcon.vue';
 import PushLinkNotice from './PushLinkNotice.vue';
 import ChangeTree from './ChangeTree.vue';
 import { withoutNoise, countNoise } from '../git-noise.js';
+import { useExternalEditor } from '../external-editor.js';
+import EditorPicker from './EditorPicker.vue';
 import ProjectAvatar from './ProjectAvatar.vue';
 import ViewerContentApp from './ViewerContentApp.vue';
 import SessionCard from './SessionCard.vue';
@@ -1008,7 +1026,20 @@ function startAgentResize(event) {
 }
 
 // ── Diff overlay ──────────────────────────────────────────────────
-watch([activeDiff, activeFile], async ([diff, file]) => {
+const DIFF_MODES = [
+  { id: 'split', label: 'Side by side', title: 'Old version on the left, new on the right' },
+  { id: 'unified', label: 'Line by line', title: 'One column: removed lines above the ones that replaced them' },
+];
+const diffMode = ref(localStorage.getItem('pvDiffMode') === 'unified' ? 'unified' : 'split');
+
+function setDiffMode(mode) {
+  diffMode.value = mode;
+  localStorage.setItem('pvDiffMode', mode);
+}
+
+watch([activeDiff, activeFile, diffMode], async ([diff, file], [, oldFile]) => {
+  // The mode is the diff's: a file open for editing is not rebuilt over it.
+  if (!diff && file && file === oldFile) return;
   if (editorView) {
     try { typeof editorView.destroy === 'function' ? editorView.destroy() : editorView.a?.destroy(); } catch {}
     editorView = null;
@@ -1019,7 +1050,10 @@ watch([activeDiff, activeFile], async ([diff, file]) => {
   if (!el) return;
   el.innerHTML = '';
   if (diff) {
-    editorView = window.createReadOnlyMergeViewer?.(el, diff.oldContent, diff.newContent, diff.filePath);
+    const create = diffMode.value === 'unified'
+      ? window.createReadOnlyUnifiedMergeViewer
+      : window.createReadOnlyMergeViewer;
+    editorView = create?.(el, diff.oldContent, diff.newContent, diff.filePath);
   } else if (file) {
     editorView = window.createEditableViewer?.(el, fileContent.value, file);
     if (editorView) {
@@ -1028,12 +1062,26 @@ watch([activeDiff, activeFile], async ([diff, file]) => {
   }
 });
 
+const external = useExternalEditor(viewedPath);
+
+/** A click on a changed file: the chosen editor, or the diff here. */
 async function openDiff(filePath) {
+  if (!external.editor) { await showDiff(filePath); return; }
+  if (loadingFile.value) return;
+  loadingFile.value = filePath;
+  try {
+    const error = await external.open(filePath);
+    if (error) showGitMsg(error, true);
+  } finally { loadingFile.value = null; }
+}
+
+/** Here, whatever is chosen — stepping through files stays in the open view. */
+async function showDiff(filePath) {
   if (loadingFile.value) return;
   loadingFile.value = filePath;
   try {
     const result = await window.api.getFileDiff(viewedPath.value, filePath);
-    if (!result?.ok) return;
+    if (!result?.ok) { showGitMsg(result?.error || 'Could not read that file', true); return; }
     activeFile.value = null;
     activeDiff.value = { filePath, oldContent: result.oldContent, newContent: result.newContent };
   } finally { loadingFile.value = null; }
@@ -1064,11 +1112,11 @@ function closeOverlay() {
 }
 function prevFile() {
   const i = currentFileIndex.value;
-  if (i > 0) openDiff(changedFiles.value[i - 1].file);
+  if (i > 0) showDiff(changedFiles.value[i - 1].file);
 }
 function nextFile() {
   const i = currentFileIndex.value;
-  if (i < changedFiles.value.length - 1) openDiff(changedFiles.value[i + 1].file);
+  if (i < changedFiles.value.length - 1) showDiff(changedFiles.value[i + 1].file);
 }
 
 // ── Git actions ───────────────────────────────────────────────────

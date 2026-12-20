@@ -119,38 +119,42 @@
         </button>
       </header>
 
-      <header v-else class="sbx-sidepanel__head">
-        <span class="sbx-sidepanel__title">{{ activeTab?.label }}</span>
-        <span v-if="tab === 'changes' && detail?.totalAdded" class="pv-added">+{{ detail.totalAdded }}</span>
-        <span v-if="tab === 'changes' && detail?.totalDeleted" class="pv-deleted">&minus;{{ detail.totalDeleted }}</span>
-        <span class="sbx-sidepanel__spacer"></span>
+      <header v-else class="sbx-sidepanel__head sbx-sidepanel__head--stacked">
+        <div class="sbx-sidepanel__headrow">
+          <span class="sbx-sidepanel__title">{{ activeTab?.label }}</span>
+          <span v-if="tab === 'changes' && detail?.totalAdded" class="pv-added">+{{ detail.totalAdded }}</span>
+          <span v-if="tab === 'changes' && detail?.totalDeleted" class="pv-deleted">&minus;{{ detail.totalDeleted }}</span>
+          <span class="sbx-sidepanel__spacer"></span>
+          <button
+            v-if="tab !== 'shell' && tab !== 'mods'"
+            type="button"
+            class="sbx-sidepanel__iconbtn"
+            :class="{ 'is-busy': loading }"
+            data-tooltip="Refresh"
+            aria-label="Refresh"
+            @click="load()"
+          >
+            <SbIcon name="refresh-cw" :size="12" />
+          </button>
+          <button
+            type="button"
+            class="sbx-sidepanel__iconbtn"
+            data-tooltip="Close panel"
+            aria-label="Close panel"
+            @click="close"
+          >
+            <SbIcon name="x" :size="13" />
+          </button>
+        </div>
         <!-- Branch and folder of whichever project the pane is looking at: a
-             group session's is the one picked below, not the group's folder. -->
-        <template v-if="scope !== 'chat' && tab !== 'group' && tab !== 'mods'">
+             group session's is the one picked below, not the group's folder.
+             A line of their own: next to the title and the buttons, either one
+             being long left no room for the other. -->
+        <div v-if="scope !== 'chat' && tab !== 'group' && tab !== 'mods'" class="sbx-sidepanel__where">
           <SbIcon name="git-branch" :size="12" tone="muted" />
           <span class="sbx-sidepanel__branch" :title="detail?.branch || ''">{{ detail?.branch || '—' }}</span>
           <span class="sbx-sidepanel__path" :title="projectPath">{{ shortPath }}</span>
-        </template>
-        <button
-          v-if="tab !== 'shell' && tab !== 'mods'"
-          type="button"
-          class="sbx-sidepanel__iconbtn"
-          :class="{ 'is-busy': loading }"
-          data-tooltip="Refresh"
-          aria-label="Refresh"
-          @click="load()"
-        >
-          <SbIcon name="refresh-cw" :size="12" />
-        </button>
-        <button
-          type="button"
-          class="sbx-sidepanel__iconbtn"
-          data-tooltip="Close panel"
-          aria-label="Close panel"
-          @click="close"
-        >
-          <SbIcon name="x" :size="13" />
-        </button>
+        </div>
       </header>
 
       <!-- ── Which project of the group ──────────────────────────────────
@@ -307,6 +311,7 @@
             :class="{ 'is-active': changesView === 'commits' }"
             @click="changesView = 'commits'"
           >Commits<span v-if="unpushedCommits.length" class="sbx-sidepanel__subcount is-unpushed">{{ unpushedCommits.length }}</span></button>
+          <EditorPicker :external="external" @error="showGitMsg($event, true)" />
         </div>
 
         <template v-if="changesView === 'commits'">
@@ -372,6 +377,7 @@
           <ChangeTree
             :files="changedFiles"
             :untracked="untrackedFiles"
+            :open-untracked="!!external.editor"
             :hidden-count="hiddenNoise"
             :loading-file="loadingFile || ''"
             :busy="gitBusy"
@@ -704,6 +710,8 @@ import SbIcon from './SbIcon.vue';
 import PushLinkNotice from './PushLinkNotice.vue';
 import ChangeTree from './ChangeTree.vue';
 import { withoutNoise, countNoise } from '../git-noise.js';
+import { useExternalEditor } from '../external-editor.js';
+import EditorPicker from './EditorPicker.vue';
 import { tabsFor, panelTab, setSidePanelTab } from '../side-panel-tabs.js';
 import ProjectAvatar from './ProjectAvatar.vue';
 import DueChip from './DueChip.vue';
@@ -1053,6 +1061,8 @@ async function ensureShell() {
 function focusShell() { window.focusPanelTerminal?.(); }
 
 // ── Diff overlay ──────────────────────────────────────────────────
+const external = useExternalEditor(projectPath);
+
 const diffIndex = computed(() =>
   changedFiles.value.findIndex(f => f.file === activeDiff.value?.filePath)
 );
@@ -1061,6 +1071,11 @@ async function openDiff(filePath) {
   if (loadingFile.value) return;
   loadingFile.value = filePath;
   try {
+    if (external.editor) {
+      const error = await external.open(filePath);
+      if (error) showGitMsg(error, true);
+      return;
+    }
     const res = await window.api.getFileDiff(projectPath.value, filePath);
     if (!res?.ok) { showGitMsg(res?.error || 'Could not read that file', true); return; }
     activeDiff.value = { filePath, oldContent: res.oldContent, newContent: res.newContent };

@@ -534,6 +534,11 @@ function createUnifiedMergeViewer(parent, originalContent, modifiedContent, file
   return new EditorView({ state, parent });
 }
 
+// How long a review may look for what really changed. At the library's own
+// limit (500) it gives up on a file with edits far apart and marks everything
+// between them as rewritten; past the timeout it falls back to that.
+const REVIEW_DIFF = { scanLimit: 20000, timeout: 500 };
+
 // Unified diff for narrow columns. createUnifiedMergeViewer above is the diff
 // *review* editor — it ships per-chunk Accept/Reject controls and an editable
 // document, which is right for an incoming MCP diff and wrong for looking at
@@ -566,6 +571,7 @@ function createReadOnlyUnifiedMergeViewer(parent, originalContent, modifiedConte
         highlightChanges: true,
         syntaxHighlightDeletions: true,
         mergeControls: false,
+        diffConfig: REVIEW_DIFF,
         collapseUnchanged: { margin: 3, minSize: 4 },
       }),
     ],
@@ -589,6 +595,9 @@ function createReadOnlyMergeViewer(parent, originalContent, modifiedContent, fil
     dracula,
     syntaxHighlighting(markdownExtras),
     appThemePatch,
+    // Half a window each: unwrapped, a long line pushed the new version off
+    // the screen. MergeView keeps the two sides level whatever wraps.
+    EditorView.lineWrapping,
     EditorView.editable.of(false),
     EditorState.readOnly.of(true),
   ];
@@ -598,6 +607,7 @@ function createReadOnlyMergeViewer(parent, originalContent, modifiedContent, fil
     a: { doc: originalContent, extensions: sharedExts },
     b: { doc: modifiedContent, extensions: sharedExts },
     gutter: true,
+    diffConfig: REVIEW_DIFF,
     highlightChanges: true,
     collapseUnchanged: { margin: 3, minSize: 4 },
   });

@@ -4694,6 +4694,7 @@ body.hide-avatars .grid-card-avatar {
   flex-shrink: 0;
   background: var(--surface-app);
   overflow: hidden; /* never push buttons off-screen */
+  contain: inline-size; /* a long path is cut short rather than widening the page */
   min-width: 0;
 }
 
@@ -4724,8 +4725,11 @@ body.hide-avatars .grid-card-avatar {
   font-weight: var(--weight-semibold);
   color: var(--text-primary);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .pv-nav-filepath {
+  flex: 0 1000 auto; /* the path gives way before the name does */
   font-size: var(--text-2xs);
   color: var(--text-disabled);
   white-space: nowrap;
@@ -4760,12 +4764,55 @@ body.hide-avatars .grid-card-avatar {
   min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  /* The pane decides the width, the code wraps to it — never the other way
+     round, which is how a long line widened the whole page. */
+  contain: inline-size;
 }
 
-.pv-diff-container .cm-merge-view {
-  min-width: 0;
+/* At least as tall as the pane, so a short diff does not end in a strip of
+   page colour under the editor's own background. */
+.pv-diff-container .cm-mergeView {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
   font-size: var(--text-sm);
 }
+
+.pv-diff-container .cm-mergeViewEditors { flex: 1; }
+
+.pv-diff-container .cm-mergeViewEditor {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pv-diff-container .cm-mergeViewEditor > .cm-editor { flex: 1; }
+.pv-diff-container > .cm-editor { min-height: 100%; }
+
+.pv-diff-modes {
+  display: inline-flex;
+  flex-shrink: 0;
+  height: var(--hit-xs);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.pv-diff-mode {
+  padding: 0 var(--space-2);
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pv-diff-mode + .pv-diff-mode { border-left: 1px solid var(--border-subtle); }
+.pv-diff-mode:hover { color: var(--text-primary); }
+.pv-diff-mode.is-active { background: var(--surface-card-hover); color: var(--text-primary); }
+.pv-diff-mode:focus-visible { outline: none; box-shadow: inset var(--shadow-focus-ring); }
 
 .pv-diff-container .cm-merge-a .cm-changedLine,
 .pv-diff-container .cm-deletedChunk { background-color: color-mix(in srgb, var(--diff-deleted) 12%, transparent) !important; }

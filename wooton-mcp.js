@@ -970,6 +970,10 @@ async function wootonMcpServer() {
   return server;
 }
 
+// For people: what a list of MCP servers shows next to the name.
+const DESCRIPTION = 'Manage WootonPad from any Claude session: start new sessions and hand them changes to make, '
+  + 'steer or stop running ones, get a summary of the sessions you worked in, and see your TODOs.';
+
 const EXTERNAL_INSTRUCTIONS = `WootonPad is a desktop app on the user's machine that runs and organises Claude
 Code sessions across their projects. These tools reach into it: find and read
 past sessions, see what is running, start, steer and stop sessions, start group
@@ -993,7 +997,7 @@ WootonPad first; a refusal there is the user's answer, so do not retry it.`;
  */
 function externalMcpServer(policy, confirm) {
   const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
-  const server = new McpServer({ name: 'wooton', version: '1.0.0' }, { instructions: EXTERNAL_INSTRUCTIONS });
+  const server = new McpServer({ name: 'wooton', title: 'WootonPad', version: '1.0.0', description: DESCRIPTION }, { instructions: EXTERNAL_INSTRUCTIONS });
   for (const spec of SPECS) {
     if (policy[spec.name] === 'off') continue;
     const asks = policy[spec.name] === 'ask';
@@ -1013,6 +1017,7 @@ function externalMcpServer(policy, confirm) {
 }
 
 module.exports = {
+  DESCRIPTION,
   configure,
   wootonMcpServer,
   externalMcpServer,

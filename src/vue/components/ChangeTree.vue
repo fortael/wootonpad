@@ -91,10 +91,10 @@
           v-for="row in untrackedRows"
           :key="'u:' + row.path"
           class="pv-file-row sbx-ctree__row sbx-ctree__row--untracked"
-          :class="row.kind === 'dir' ? 'sbx-ctree__row--dir' : ''"
+          :class="row.kind === 'dir' ? 'sbx-ctree__row--dir' : openUntracked ? 'pv-file-row--clickable' : ''"
           :style="{ '--sbx-depth': row.depth }"
           :title="row.path"
-          @click="row.kind === 'dir' ? toggle(row.path) : null"
+          @click="row.kind === 'dir' ? toggle(row.path) : openUntracked && $emit('open', row.path)"
         >
           <template v-if="row.kind === 'dir'">
             <SbIcon
@@ -146,6 +146,8 @@ const props = defineProps({
   loadingFile: { type: String, default: '' },
   busy: { type: Boolean, default: false },
   emptyText: { type: String, default: 'Working tree clean' },
+  // A new file has no diff to show here, but an editor can open it.
+  openUntracked: { type: Boolean, default: false },
   // How many untracked paths the caller dropped as OS junk.
   hiddenCount: { type: Number, default: 0 },
 });

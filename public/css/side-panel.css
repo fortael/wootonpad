@@ -122,6 +122,83 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
+/* A pane's own header: what it is and its buttons, then whose it is. The first
+   line keeps the height the rail beside it is aligned to. */
+.sbx-sidepanel__head--stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  height: auto;
+}
+
+.sbx-sidepanel__headrow,
+.sbx-sidepanel__where {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.sbx-sidepanel__headrow { height: var(--hit-md); }
+
+.sbx-sidepanel__where {
+  margin-top: calc(-1 * var(--space-1));
+  padding-bottom: var(--space-2);
+}
+
+/* ─── Open the changes in an editor — EditorPicker.vue ──────────── */
+
+.sbx-edpick {
+  display: inline-flex;
+  align-items: stretch;
+  flex-shrink: 0;
+  height: var(--hit-xs);
+  margin-left: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.sbx-edpick__main,
+.sbx-edpick__more {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  cursor: pointer;
+}
+
+.sbx-edpick__more {
+  padding: 0 var(--space-1);
+  border-left: 1px solid var(--border-subtle);
+}
+
+.sbx-edpick__main:hover,
+.sbx-edpick__more:hover {
+  background: var(--surface-card-hover);
+  color: var(--text-primary);
+}
+
+.sbx-edpick__main:disabled { cursor: default; opacity: 0.7; }
+
+.sbx-edpick__main:focus-visible,
+.sbx-edpick__more:focus-visible {
+  outline: none;
+  box-shadow: inset var(--shadow-focus-ring);
+}
+
+.sbx-edpick__label { white-space: nowrap; }
+.sbx-edpick__icon { width: 14px; height: 14px; flex-shrink: 0; }
+.sbx-edpick__name { flex: 1; }
+
+/* Sits in an upper-cased card title on the project page. */
+.pv-card-title .sbx-edpick { text-transform: none; letter-spacing: normal; }
+
 .sbx-sidepanel .sb-icon { display: block; }
 
 .sbx-sidepanel__branch {

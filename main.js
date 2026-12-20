@@ -50,6 +50,8 @@ const sessionGroups = require('./session-groups');
 const wootonMcp = require('./wooton-mcp');
 const buddyMcp = require('./buddy-mcp');
 const { createGitRefresh, parseNumstat, TICK_MS: GIT_TICK_MS } = require('./git-refresh');
+const externalEditors = require('./external-editors');
+const { createEditorLauncher } = require('./editor-launcher');
 const chatAgent = require('./chat-agent');
 const { toolPolicy, sdkToolRules } = require('./tool-policy');
 const projectFiles = require('./project-files');
@@ -2414,6 +2416,43 @@ ipcMain.handle('get-file-diff', (_event, projectPath, filePath) => {
   }
 });
 
+// --- IPC: changes in the user's own editor --- external-editors.js
+const editorLauncher = createEditorLauncher({
+  fs, os, execFile: require('child_process').execFile, platform: process.platform, tmpDir: os.tmpdir(), log,
+});
+
+function installedEditors() {
+  return externalEditors.findEditors({
+    platform: process.platform, home: os.homedir(), envPath: process.env.PATH, fs,
+  });
+}
+
+ipcMain.handle('external-editors', async (_event, projectPath) => {
+  const editors = installedEditors();
+  return {
+    chosen: externalEditors.chosenEditor(getSetting('externalEditor'), projectPath, editors),
+    editors: await Promise.all(editors.map(async ({ id, label, app: bundle }) => ({
+      id,
+      label,
+      // Not app.getFileIcon: for a bundle it answers with the generic app icon.
+      icon: bundle
+        ? await nativeImage.createThumbnailFromPath(bundle, { width: 32, height: 32 }).then(i => i.toDataURL()).catch(() => null)
+        : null,
+    }))),
+  };
+});
+
+ipcMain.handle('choose-external-editor', (_event, projectPath, id) => {
+  setSetting('externalEditor', externalEditors.rememberEditor(getSetting('externalEditor'), projectPath, id));
+  return { ok: true };
+});
+
+ipcMain.handle('open-in-external-editor', (_event, projectPath, id, filePath) => {
+  const editor = installedEditors().find(e => e.id === id);
+  if (!editor) return { ok: false, error: 'That editor is not installed any more' };
+  return editorLauncher.open(editor, hostPath(projectPath), filePath || null);
+});
+
 ipcMain.handle('read-file-for-panel', async (_event, filePath) => {
   try {
     const content = fs.readFileSync(hostPath(filePath), 'utf8');
@@ -4537,7 +4576,14 @@ ipcMain.handle('get-account-mcp', (_event, accountId) => {
   const account = findAccount(accountId);
   if (!account) return { ok: false, error: 'unknown account' };
   try {
-    return { ok: true, ...mcpInventory.readMcpInventory(accountInventoryArgs(account)) };
+    const inventory = mcpInventory.readMcpInventory(accountInventoryArgs(account));
+    return {
+      ok: true,
+      ...inventory,
+      // Buddy's own server says what it is for without having to be asked.
+      servers: inventory.servers.map(s => (s.name === 'wooton' && /^http:\/\/127\.0\.0\.1:/.test(s.url || '')
+        ? { ...s, description: wootonMcp.DESCRIPTION } : s)),
+    };
   } catch (err) {
     return { ok: false, error: err.message };
   }
