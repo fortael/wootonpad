@@ -77,7 +77,8 @@ WootonPad = **Electron app**. Session manager + IDE emulator for Claude Code CLI
 | `session-groups.js` | Group sessions: `<configDir>/groups/group-N` folders, `wooton-group.json` manifest, generated CLAUDE.md |
 | `chat-agent.js` | Chat tab assistant: persistent per-account SDK session in `<configDir>/wooton-chat`, its system prompt |
 | `wooton-mcp.js` | In-process MCP server (`mcp__wooton__*`) giving the assistant the app's own tools; formatting only, deps from `main.js` |
-| `buddy-mcp.js` | Buddy's tools over local HTTP (`127.0.0.1`, bearer token) for agents outside the app; the switch is under Buddy's composer. Tools and rules come from `wooton-mcp.js` / `tool-policy.js` |
+| `buddy-mcp.js` | Buddy's tools over local HTTP (`127.0.0.1`, bearer token) for agents outside the app; the switch is under the search on Buddy's tab. Tools and rules come from `wooton-mcp.js` / `tool-policy.js` |
+| `git-refresh.js` | When a project's git numbers are re-read: a session's turn ends or stops to ask, and every 10 s while the one on screen works. The read itself is `refreshProjectGit` in `main.js` |
 | `session-plan.js` | Claude's plan cards in the SDK chat, folded from its task tool calls — shared by main (whole transcript) and the renderer (live). Needs `CLAUDE_CODE_ENABLE_TODO_TOOLS`, set in `sdk-session.js` |
 | `todo-due.js` | Due dates on TODO notes: parsing, status, labels, Buddy's agenda — shared by main and the renderer |
 | `session-alerts.js` | When a session is worth a system notification (waiting on you; finished a turn longer than the threshold) |

@@ -54,11 +54,14 @@
       </template>
     </CommandBar>
 
+    <!-- Buddy's own switch, so on Buddy's tab only. -->
+    <BuddyMcp v-if="store.activeTab === 'chat'" />
+
     <!-- Not scoped to the sessions tab: live sessions are worth watching from
          wherever you are — the board included. It was hidden there on the
          grounds that the cards say the same thing, but the board scrolls and
          filters, and the rail is the one place that is always the whole set.
-         Same position on every tab: directly under the search. -->
+         Same position on every tab but Buddy's: directly under the search. -->
     <UnreadRail
       :items="activeRows"
       :active-session-id="store.activeSessionId || ''"
@@ -277,6 +280,7 @@ import DialogsApp from './DialogsApp.vue';
 import SpotlightApp from './SpotlightApp.vue';
 import ChatApp from './ChatApp.vue';
 import ChatSidebarApp from './ChatSidebarApp.vue';
+import BuddyMcp from './BuddyMcp.vue';
 
 // ── Template refs ────────────────────────────────────────────────
 const plansRef = ref(null);

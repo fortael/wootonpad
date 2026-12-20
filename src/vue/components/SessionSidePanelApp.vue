@@ -987,6 +987,16 @@ async function pollChanges() {
   publish({ ...detail.value, ...changes });
 }
 
+// The same, when main read it because of what a session did — git-refresh.js.
+let offGit = null;
+onMounted(() => {
+  offGit = window.api.onProjectGitChanged?.((path, changes) => {
+    if (path === projectPath.value && detail.value && !isChat.value) publish({ ...detail.value, ...changes });
+    if (groupProjects.value.includes(path)) loadGroupCounts();
+  });
+});
+onBeforeUnmount(() => offGit?.());
+
 function startPolling() {
   stopPolling();
   changesTimer = setInterval(pollChanges, CHANGES_POLL_MS);

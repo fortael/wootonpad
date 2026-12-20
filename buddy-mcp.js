@@ -5,7 +5,7 @@
 // so any agent that speaks MCP — a plain `claude` in a terminal, another
 // editor — can find a session, read what it did or start a group one.
 //
-// Off until switched on under Buddy's composer. It can start agents and read
+// Off until switched on, under the search on Buddy's tab. It can start agents and read
 // every transcript, so reaching it takes more than being on this machine:
 //
 //   - it listens on 127.0.0.1 only, never on the network;
@@ -197,6 +197,15 @@ function claudeCommand(url, token) {
   return `claude mcp add --transport http --scope user ${SERVER_NAME} ${url} --header "Authorization: Bearer ${token}"`;
 }
 
+/** The same two steps for the app to run itself — see `account-buddy-mcp`. */
+function addArgv() {
+  const { port, token } = config();
+  return ['mcp', 'add', '--transport', 'http', '--scope', 'user', SERVER_NAME, `http://${HOST}:${port}${MCP_PATH}`,
+    '--header', `Authorization: Bearer ${token}`];
+}
+
+const removeArgv = () => ['mcp', 'remove', '--scope', 'user', SERVER_NAME];
+
 /** For every other client's config file. */
 function clientJson(url, token) {
   return JSON.stringify({
@@ -221,4 +230,4 @@ function status() {
   };
 }
 
-module.exports = { configure, setEnabled, changePort, restore, stop, status, DEFAULT_PORT };
+module.exports = { configure, setEnabled, changePort, restore, stop, status, addArgv, removeArgv, DEFAULT_PORT };

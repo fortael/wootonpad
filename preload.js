@@ -256,6 +256,7 @@ contextBridge.exposeInMainWorld('api', {
   managerChatDefaultStyle: () => ipcRenderer.invoke('manager-chat-default-style'),
   // Dev builds only: the assistant's tools, and a way to run the read-only ones.
   // Buddy's tools over local HTTP, for agents outside the app — buddy-mcp.js.
+  accountBuddyMcp: (accountId, add) => ipcRenderer.invoke('account-buddy-mcp', accountId, add),
   buddyMcpStatus: () => ipcRenderer.invoke('buddy-mcp-status'),
   buddyMcpSet: (enabled) => ipcRenderer.invoke('buddy-mcp-set', enabled),
   buddyMcpChangePort: () => ipcRenderer.invoke('buddy-mcp-change-port'),
@@ -276,6 +277,8 @@ contextBridge.exposeInMainWorld('api', {
   onProjectsChanged: (callback) => {
     ipcRenderer.on('projects-changed', () => callback());
   },
+  // A session's work changed its project's working tree — git-refresh.js.
+  onProjectGitChanged: (callback) => subscribe('project-git-changed', callback),
   onProjectInfoUpdated: (callback) => {
     ipcRenderer.on('project-info-updated', (_event, path, data) => callback(path, data));
   },

@@ -703,6 +703,11 @@ function activeSdkProjectPaths() {
   return [...sessions.values()].map(e => e.projectPath).filter(Boolean);
 }
 
+/** The folder one live session works in, or null. */
+function sdkProjectPath(sessionId) {
+  return find(sessionId)?.projectPath || null;
+}
+
 module.exports = {
   configure,
   startSdkSession,
@@ -722,6 +727,7 @@ module.exports = {
   isSdkSession,
   activeSdkSessions,
   activeSdkProjectPaths,
+  sdkProjectPath,
   DIALOG_KINDS,
   // exported for tests
   createInputQueue,

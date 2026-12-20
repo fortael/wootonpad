@@ -49,6 +49,7 @@ const subagentTasks = require('./subagent-tasks');
 const sessionGroups = require('./session-groups');
 const wootonMcp = require('./wooton-mcp');
 const buddyMcp = require('./buddy-mcp');
+const { createGitRefresh, parseNumstat, TICK_MS: GIT_TICK_MS } = require('./git-refresh');
 const chatAgent = require('./chat-agent');
 const { toolPolicy, sdkToolRules } = require('./tool-policy');
 const projectFiles = require('./project-files');
@@ -291,6 +292,7 @@ let mainWindow = null;
 const sessionStatus = new SessionStatusTracker({
   onChange: (sessionId, snapshot) => {
     sessionAlerts.onChange(sessionId, snapshot);
+    gitRefresh.onStatus(sessionId, snapshot);
     scheduleTrayUpdate();
     if (!mainWindow || mainWindow.isDestroyed()) return;
     mainWindow.webContents.send('session-status', sessionId, snapshot);
@@ -1590,7 +1592,95 @@ function pollActiveProjects() {
 function startActiveProjectPolling() {
   if (activePollTimer) clearInterval(activePollTimer);
   activePollTimer = setInterval(pollActiveProjects, ACTIVE_POLL_MS);
+  setInterval(() => gitRefresh.tick(), GIT_TICK_MS);
 }
+
+// --- Git numbers that follow the sessions ---
+// When is git-refresh.js's; this is what a read runs and who hears of it.
+
+/** Where a session works: its project, or every project its group spans. */
+function sessionProjectPaths(sessionId) {
+  const projectPath = activeSessions.get(sessionId)?.projectPath
+    || sdkSession.sdkProjectPath(sessionId)
+    || getCachedSession(sessionId)?.projectPath;
+  if (!projectPath) return [];
+  const root = activeGroupsRoot();
+  const groupId = sessionGroups.groupIdFromPath(root, projectPath);
+  if (!groupId) return [projectPath];
+  return sessionGroups.readGroup(root, groupId, hostPath)?.projects || [];
+}
+
+/**
+ * The working tree, the branch and what is unpushed — three quick git calls,
+ * off the main thread, where get-project-detail runs a dozen on it and asks
+ * Docker besides. Everything those three do not answer is kept as it was.
+ */
+async function refreshProjectGit(projectPath) {
+  if (!fs.existsSync(hostPath(projectPath))) return;
+  const { execFile } = require('child_process');
+  // The session may be running git itself: never take the index lock from it.
+  const git = (...args) => new Promise((resolve) => {
+    const [file, argv, options] = projectExecFile(
+      ['git', '--no-optional-locks', ...args], projectPath, { encoding: 'utf8', timeout: 5000 },
+    );
+    execFile(file, argv, options, (err, stdout) => resolve(err ? null : stdout.trim()));
+  });
+  const [numstat, branch, ahead] = await Promise.all([
+    git('diff', '--numstat', 'HEAD'),
+    git('rev-parse', '--abbrev-ref', 'HEAD'),
+    git('log', '--format=%h\x1f%s\x1f%an\x1f%ar', '@{u}..HEAD'),
+  ]);
+  if (numstat === null) return;
+
+  const before = getProjectGitCache(projectPath) || {};
+  const next = { ...before, ...parseNumstat(numstat), branch: branch || before.branch };
+  // Null is a branch with no upstream, which only the full read can answer for.
+  if (ahead !== null) {
+    next.unpushedCommits = ahead.split('\n').filter(Boolean).map((line) => {
+      const [hash, message, author, date] = line.split('\x1f');
+      return { hash, message, author, date };
+    });
+  }
+  const gist = d => JSON.stringify([d.branch, d.changedFiles, (d.unpushedCommits || []).map(c => c.hash)]);
+  if (gist(before) === gist(next)) return;
+  setProjectGitCache(projectPath, next);
+
+  // The Projects tab keeps its own copy of the same totals.
+  const infoKey = 'project-info:' + projectPath;
+  const info = getSetting(infoKey);
+  const data = {
+    ...(info?.data || {}),
+    branch: next.branch, added: next.totalAdded || null, deleted: next.totalDeleted || null,
+    gitFetchedAt: Date.now(),
+  };
+  setSetting(infoKey, { data, fetchedAt: info?.fetchedAt || null });
+
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send('project-info-updated', projectPath, data);
+  mainWindow.webContents.send('project-git-changed', projectPath, {
+    branch: next.branch,
+    changedFiles: next.changedFiles,
+    totalAdded: next.totalAdded,
+    totalDeleted: next.totalDeleted,
+    unpushedCommits: next.unpushedCommits || [],
+  });
+  notifyRendererProjectsChanged();
+}
+
+const gitRefresh = createGitRefresh({
+  projectsOf: sessionProjectPaths,
+  refreshGit: refreshProjectGit,
+  // The row's own +/− comes from the transcript. The watcher brings it too, but
+  // a turn's end is when it is looked at; a beat later, for the last line to land.
+  refreshRow: (sessionId) => {
+    const folder = getCachedFolder(sessionId);
+    if (!folder) return;
+    setTimeout(() => {
+      try { refreshFolder(folder); notifyRendererProjectsChanged(); } catch {}
+    }, 400);
+  },
+  visibleSession: () => visibleSessionId,
+});
 
 // --- IPC: project archiving ---
 //
@@ -1766,21 +1856,7 @@ ipcMain.handle('get-project-changes', (_event, projectPath) => {
       ['git', 'diff', '--numstat', 'HEAD'], projectPath,
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 },
     );
-    const numstat = execFileSync(file, args, options).trim();
-    const changedFiles = [];
-    let totalAdded = 0;
-    let totalDeleted = 0;
-    for (const line of numstat.split('\n')) {
-      if (!line) continue;
-      const [added, deleted, changed] = line.split('\t');
-      const a = parseInt(added, 10) || 0;
-      const d = parseInt(deleted, 10) || 0;
-      totalAdded += a;
-      totalDeleted += d;
-      changedFiles.push({ file: changed, added: a, deleted: d });
-    }
-    changedFiles.sort((x, y) => (y.added + y.deleted) - (x.added + x.deleted));
-    return { changedFiles, totalAdded, totalDeleted };
+    return parseNumstat(execFileSync(file, args, options).trim());
   } catch {
     // Not a repo, or git took too long. The panel keeps what it had.
     return null;
@@ -4499,6 +4575,23 @@ ipcMain.handle('add-account-mcp', (_event, accountId, definition) => {
   }
 });
 
+// Buddy's own server, as an ordinary one of this account's. Through the CLI
+// rather than by hand: user-wide servers live in `.claude.json`, which every
+// running `claude` rewrites, and `mcp add` is the one way in that is safe.
+ipcMain.handle('account-buddy-mcp', async (_event, accountId, add) => {
+  const account = findAccount(accountId);
+  if (!account) return { ok: false, error: 'unknown account' };
+  if (add && accountWslDistro(account)) {
+    return { ok: false, error: 'Buddy MCP listens on this computer only; a WSL account cannot reach it.' };
+  }
+  // First, so a connection left from before a port change is replaced.
+  const removed = await runAccountClaude(account, buddyMcp.removeArgv());
+  if (!add) return removed;
+  const status = await buddyMcp.setEnabled(true);
+  if (status.state !== 'on') return { ok: false, error: status.error || 'Buddy MCP could not start.' };
+  return runAccountClaude(account, buddyMcp.addArgv());
+});
+
 ipcMain.handle('remove-account-mcp', (_event, accountId, name) => {
   const account = findAccount(accountId);
   if (!account) return { ok: false, error: 'unknown account' };
@@ -5894,9 +5987,11 @@ function startProjectsWatcher() {
 
   const pendingFolders = new Set();
   let debounceTimer = null;
+  let waitingSince = 0;
 
   function flushChanges() {
     debounceTimer = null;
+    waitingSince = 0;
     const folders = new Set(pendingFolders);
     pendingFolders.clear();
 
@@ -5921,8 +6016,12 @@ function startProjectsWatcher() {
   function queueFolder(folder) {
     if (!folder || folder === '.git') return;
     pendingFolders.add(folder);
+    // Bounded: a session at work writes more often than every half second, and
+    // two of them never leave a gap — waiting for one froze every row until
+    // they all went quiet.
+    if (!waitingSince) waitingSince = Date.now();
     if (debounceTimer) clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(flushChanges, 500);
+    debounceTimer = setTimeout(flushChanges, Math.max(0, Math.min(500, waitingSince + 2000 - Date.now())));
   }
 
   if (activeWslDistro()) {

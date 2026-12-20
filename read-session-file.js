@@ -9,9 +9,8 @@ const { StringDecoder } = require('string_decoder');
  * arrives wrapped in `<bash-input>`; those entries are skipped entirely, since
  * the command is not what the session is about. A slash command arrives wrapped
  * in `<command-name>` / `<command-message>` / `<command-args>`, and those *are*
- * the session — `/clear` starts a new transcript whose first entry is nothing
- * but that envelope. Left raw it rendered as the tags themselves, cut mid-way
- * by the length cap: "/clear clear </com".
+ * what was said. Left raw it rendered as the tags themselves, cut mid-way by
+ * the length cap: "/usage usage </com".
  *
  * @returns {string|null} the title, or null when this entry is not one
  */
@@ -33,6 +32,14 @@ function summaryFromUserText(text) {
   // than as words — strip it rather than show a half-closed tag.
   const plain = text.replace(/<\/?[a-zA-Z][^>]*>/g, '').trim();
   return plain ? plain.slice(0, 120) : null;
+}
+
+/**
+ * The `/clear` that opened this transcript. The CLI writes it at the head of the
+ * new conversation, though it was said to the one before.
+ */
+function isClearCommand(entry, text) {
+  return entry.type === 'user' && /<command-name>\s*\/?clear\s*<\/command-name>/.test(text);
 }
 
 /**
@@ -148,6 +155,13 @@ function foldEntry(acc, entry) {
   const text = typeof msg === 'string' ? msg :
     (typeof msg?.content === 'string' ? msg.content :
     (msg?.content?.[0]?.text || ''));
+  // Nothing has been said here yet: no title to wait for, no messages to count.
+  // Without a summary the file is not a row at all until the first prompt.
+  if (!acc.summary && isClearCommand(entry, text)) {
+    acc.messageCount = 0;
+    acc.textContent = '';
+    return;
+  }
   if (!acc.summary && (entry.type === 'user' || (entry.type === 'message' && entry.role === 'user'))) {
     acc.summary = summaryFromUserText(text) || '';
   }

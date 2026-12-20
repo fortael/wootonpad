@@ -193,6 +193,16 @@ watch(() => !!store.sessionBusyState.get(sessionId.value), (busy, wasBusy) => {
   if (wasBusy && !busy) loadCounts();
 });
 
+// Main read the working tree again — see git-refresh.js. With the panel open
+// the panel takes it in, and this badge reads the panel.
+let offGit = null;
+onMounted(() => {
+  offGit = window.api.onProjectGitChanged?.((path) => {
+    if (path === projectPath.value || groupProjects.value.includes(path)) loadCounts();
+  });
+});
+onBeforeUnmount(() => offGit?.());
+
 function select(id) {
   setSidePanelTab(openTab.value === id ? null : id, props.scope);
 }

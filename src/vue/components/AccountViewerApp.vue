@@ -156,10 +156,22 @@
               data-tooltip="Run the MCP initialize handshake against every account-wide server"
               @click="checkAll"
             >{{ checkingAll ? 'Checking…' : 'Check all' }}</button>
+            <button
+              class="acct-btn"
+              :disabled="buddyBusy"
+              :data-tooltip="buddyServer
+                ? 'Take Buddy\'s tools out of this account'
+                : 'Give every session of this account Buddy\'s tools: find sessions, read them, start new ones'"
+              @click="toggleBuddy"
+            >{{ buddyBusy ? 'Working…' : buddyServer ? 'Remove Buddy MCP' : 'Add Buddy MCP' }}</button>
             <button class="acct-btn" @click="addOpen = !addOpen">
               {{ addOpen ? 'Cancel' : 'Add MCP' }}
             </button>
           </h3>
+
+          <div v-if="buddyResult" class="acct-mcp__status" :class="'acct-mcp__status--' + (buddyResult.ok ? 'ok' : 'bad')">
+            {{ buddyResult.message }}
+          </div>
 
           <!-- Add form. Writes to settings.json — see the hint: it is the one
                file in the config dir the app owns, and unlike .claude.json no
@@ -690,6 +702,30 @@ const authIcon = computed(() => (authTone.value === 'ok' ? 'circle-check' : 'tri
 const allServers = computed(() => mcp.value?.servers || []);
 // Account-wide first: those are the ones "connected to this account" means.
 const accountServers = computed(() => allServers.value.filter(s => s.scope !== 'project'));
+
+// Buddy's own server, added to this account like any other — buddy-mcp.js.
+const buddyServer = computed(() => accountServers.value.find(s =>
+  s.name === 'wooton' && /^http:\/\/127\.0\.0\.1:/.test(s.url || '')));
+const buddyBusy = ref(false);
+const buddyResult = ref(null);
+
+async function toggleBuddy() {
+  const id = accountId.value;
+  const add = !buddyServer.value;
+  buddyBusy.value = true;
+  buddyResult.value = null;
+  try {
+    const res = await window.api.accountBuddyMcp(id, add);
+    if (accountId.value !== id) return;
+    buddyResult.value = res?.ok
+      ? { ok: true, message: add ? 'Added. Sessions started from now on have it.' : 'Removed.' }
+      : { ok: false, message: res?.error || 'The claude CLI refused.' };
+    await loadMcp(id);
+  } finally {
+    buddyBusy.value = false;
+  }
+}
+
 const projectServers = computed(() => allServers.value.filter(s => s.scope === 'project'));
 const plugins = computed(() => mcp.value?.plugins || []);
 
@@ -1214,6 +1250,7 @@ async function load(id) {
     statuses.value = {};
     checking_.value = {};
     addOpen.value = false;
+    buddyResult.value = null;
     formError.value = '';
     showProjectServers.value = false;
     // So does the catalogue: marketplaces are per Claude home.

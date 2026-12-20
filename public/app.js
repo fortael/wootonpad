@@ -1396,8 +1396,6 @@ window.api.onLaunchProjectSession((projectPath, continueSession) => {
 let projectsChangedTimer = null;
 let projectsChangedWhileAway = false;
 window.api.onProjectsChanged(() => {
-  if (projectsChangedTimer) clearTimeout(projectsChangedTimer);
-
   if (pendingAccountSwitch) {
     pendingAccountSwitch = false;
     if (window.vueStore) window.vueStore.accountSwitching = false;
@@ -1415,6 +1413,9 @@ window.api.onProjectsChanged(() => {
     projectsChangedWhileAway = true;
     return;
   }
+  // Already on its way. Restarting the wait instead let a steady stream of
+  // changes put it off for as long as the stream lasted.
+  if (projectsChangedTimer) return;
   projectsChangedTimer = setTimeout(() => {
     projectsChangedTimer = null;
     const tab = window.vueStore?.activeTab || 'sessions';

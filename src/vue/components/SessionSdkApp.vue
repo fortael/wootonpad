@@ -181,8 +181,6 @@
         >{{ q }}</button>
       </div>
 
-      <BuddyMcp v-if="isManagerChat" />
-
       <!-- `$.ui.status` lines: one per mod, pinned until it replaces or
            clears its own, as the terminal pins them under the prompt. -->
       <div v-if="modStatuses.length" class="sbx-modstatus">
@@ -298,7 +296,6 @@ import { openSidePanelFile } from '../side-panel-tabs.js';
 import { lastPromptAt } from '../turn-start.js';
 import ModSurface from './ModSurface.vue';
 import PlanCard from './PlanCard.vue';
-import BuddyMcp from './BuddyMcp.vue';
 import RemoteControl from './RemoteControl.vue';
 import { draftText, setDraftText, draftFiles, setDraftFiles, isStrayTyping } from '../drafts.js';
 import { sessionTitle } from '../session-title.js';

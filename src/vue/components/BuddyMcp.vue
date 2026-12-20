@@ -1,58 +1,50 @@
 <template>
-  <div v-if="status" class="sbx-buddymcp">
-    <button
-      type="button"
-      class="sbx-buddymcp__switch"
-      role="switch"
-      :aria-checked="wanted"
-      :disabled="busy"
-      data-tooltip="Let agents outside the app use Buddy's tools"
-      @click="set(!wanted)"
-    >
-      <span class="sbx-buddymcp__track"><span class="sbx-buddymcp__knob"></span></span>
-      Buddy MCP
-    </button>
+  <section v-if="status" class="sbx-buddymcp">
+    <header class="sbx-buddymcp__head">
+      <span class="sbx-buddymcp__dot" :class="`is-${status.state}`"></span>
+      <span class="sbx-buddymcp__title" data-tooltip="Lets agents outside the app use Buddy's tools">Buddy MCP</span>
+      <code v-if="status.state === 'on'" class="sbx-buddymcp__address">{{ status.address }}</code>
+      <SbSwitch :model-value="wanted" :disabled="busy" aria-label="Buddy MCP" @update:model-value="set" />
+    </header>
 
-    <span class="sbx-buddymcp__state" :class="`is-${status.state}`">
-      <span class="sbx-buddymcp__dot"></span>{{ stateText }}
-    </span>
-
-    <template v-if="status.state === 'on'">
-      <code class="sbx-buddymcp__address">{{ status.address }}</code>
-      <button
-        type="button"
-        class="sbx-buddymcp__btn"
-        data-tooltip="A command that adds it to Claude Code; run it in a terminal"
-        @click="copy('command')"
-      >
-        <SbIcon :name="copied === 'command' ? 'check' : 'copy'" :size="11" />
-        {{ copied === 'command' ? 'Copied' : 'Copy for Claude Code' }}
-      </button>
-      <button
-        type="button"
-        class="sbx-buddymcp__btn"
-        data-tooltip="The mcpServers entry for any other client's config"
-        @click="copy('json')"
-      >
-        <SbIcon :name="copied === 'json' ? 'check' : 'copy'" :size="11" />
-        {{ copied === 'json' ? 'Copied' : 'Copy JSON' }}
-      </button>
+    <template v-if="wanted">
+      <div class="sbx-buddymcp__state" :class="{ 'is-error': status.state === 'error' }">{{ stateText }}</div>
+      <div v-if="status.state === 'on'" class="sbx-buddymcp__copy">
+        <button
+          v-for="way in COPY"
+          :key="way.id"
+          type="button"
+          class="sbx-buddymcp__btn"
+          :data-tooltip="way.hint"
+          @click="copy(way.id)"
+        >
+          <SbIcon :name="copied === way.id ? 'check' : 'copy'" :size="11" />
+          {{ copied === way.id ? 'Copied' : way.label }}
+        </button>
+      </div>
+      <div v-else-if="status.state === 'error'" class="sbx-buddymcp__copy">
+        <button
+          type="button"
+          class="sbx-buddymcp__btn"
+          data-tooltip="Connections copied before will need copying again"
+          @click="changePort"
+        >Use another port</button>
+      </div>
     </template>
-    <button
-      v-else-if="status.state === 'error'"
-      type="button"
-      class="sbx-buddymcp__btn"
-      data-tooltip="Connections copied before will need copying again"
-      @click="changePort"
-    >Use another port</button>
-  </div>
+  </section>
 </template>
 
 <script setup>
-// The switch for Buddy's MCP server, under Buddy's composer — buddy-mcp.js.
+// The switch for Buddy's MCP server, under the search on Buddy's tab — buddy-mcp.js.
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import SbIcon from './SbIcon.vue';
+import SbSwitch from './SbSwitch.vue';
 import { relativeTime } from '../chat-text.js';
+
+const COPY = [
+  { id: 'command', label: 'For Claude Code', hint: 'Copy a command that adds it to Claude Code; run it in a terminal' },
+  { id: 'json', label: 'JSON', hint: "Copy the mcpServers entry for any other client's config" },
+];
 
 const status = ref(null);
 const busy = ref(false);
@@ -62,7 +54,6 @@ const wanted = computed(() => status.value?.state !== 'off');
 
 const stateText = computed(() => {
   const { state, error, lastUse } = status.value;
-  if (state === 'off') return 'Off';
   if (state === 'starting') return 'Starting…';
   if (state === 'error') return error;
   return lastUse ? `Running · used by ${lastUse.name || 'an agent'} ${relativeTime(lastUse.at)}` : 'Running';

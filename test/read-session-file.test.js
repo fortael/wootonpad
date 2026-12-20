@@ -201,3 +201,26 @@ test('messages from Claude are counted once each, however many blocks they span'
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// The CLI opens the transcript that follows a `/clear` with the command itself.
+test('a cleared session is nothing until its first prompt, and is named by that', () => {
+  const opening = [
+    { type: 'user', isMeta: true, message: { content: '<local-command-caveat>…</local-command-caveat>' } },
+    { type: 'user', message: { content: '<command-name>/clear</command-name>\n<command-message>clear</command-message>' } },
+    { type: 'system', subtype: 'local_command', content: '<local-command-stdout></local-command-stdout>' },
+  ];
+  const empty = makeTmpSession(opening);
+  const used = makeTmpSession([
+    ...opening,
+    { type: 'user', message: { content: 'Fix the watcher' } },
+    { type: 'assistant', message: { content: [{ type: 'text', text: 'Done' }] } },
+  ]);
+  try {
+    assert.equal(readSessionFile(empty.file, 'f', '/p'), null);
+    const session = readSessionFile(used.file, 'f', '/p');
+    assert.equal(session.summary, 'Fix the watcher');
+    assert.equal(session.messageCount, 2);
+  } finally {
+    for (const { dir } of [empty, used]) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
