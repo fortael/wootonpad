@@ -7,7 +7,7 @@
 //   off   the assistant is not given it at all
 //
 // The defaults below are the app's opinion; Settings → Assistant is the
-// user's, and theirs wins. Deleting a session, stopping containers and the
+// user's, and theirs wins. Deleting a session or a working tree, stopping containers and the
 // four tools that reach out of the app — a browser window, an editor, a file
 // manager, a shell — ask first, because they do something on the user's
 // machine that they did not press a button for.
@@ -16,6 +16,7 @@
 
 const ASK_BY_DEFAULT = new Set([
   'delete_session',
+  'remove_worktree',
   'stop_containers',
   'open_url',
   'open_in_app',

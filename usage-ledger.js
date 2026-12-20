@@ -342,12 +342,13 @@ function bucketsBetween(from, to, bucket) {
 const OTHER_KEY = '__elsewhere__';
 
 /**
- * Which project a message counts towards. A worktree the CLI made
- * (`<project>/.claude/worktrees/<name>`) is the project it came from; the
+ * Which project a message counts towards. A worktree is the project it came
+ * from — `worktreeParents` says which, and the CLI's own say it in their path
+ * (`<project>/.claude/worktrees/<name>`); the
  * assistant's own folder is Buddy; a group folder is its group. Everything
  * else is its own path.
  */
-function projectKeyFor(projectPath, { chatDirs = [], groupsRoot = '' } = {}) {
+function projectKeyFor(projectPath, { chatDirs = [], groupsRoot = '', worktreeParents = {} } = {}) {
   const p = String(projectPath || '');
   if (!p) return '';
   const norm = (s) => String(s || '').replace(/\\/g, '/').replace(/\/+$/, '');
@@ -355,6 +356,7 @@ function projectKeyFor(projectPath, { chatDirs = [], groupsRoot = '' } = {}) {
   if (chatDirs.some(d => d && norm(d) === n)) return 'buddy';
   const g = norm(groupsRoot);
   if (g && n.startsWith(g + '/')) return p;
+  if (worktreeParents[p]) return worktreeParents[p];
   const wt = p.match(/^(.*?)[\\/]\.claude[\\/]worktrees[\\/][^\\/]+(?:[\\/].*)?$/);
   if (wt && wt[1]) return wt[1];
   return p;

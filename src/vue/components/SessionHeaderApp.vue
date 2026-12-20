@@ -37,6 +37,15 @@
         </div>
 
         <span v-if="subtitle" class="sbx-sesshead__ai" :title="subtitle">{{ subtitle }}</span>
+
+        <!-- Which working tree this is and what it is for — only where the
+             project has more than one. -->
+        <span v-if="tree" class="sbx-sesshead__tree" :title="session.projectPath">
+          <SbIcon name="git-branch" :size="11" tone="muted" />
+          <span class="sbx-sesshead__treename">{{ treeName(tree) }}</span>
+          <span v-if="treeBranch(tree)">{{ treeBranch(tree) }}</span>
+          <span v-if="tree.tree.alias" class="sbx-sesshead__treelabel">{{ tree.tree.alias }}</span>
+        </span>
       </div>
     </div>
 
@@ -94,16 +103,31 @@
 </template>
 
 <script setup>
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import { store } from '../store.js';
 import ProjectAvatar from './ProjectAvatar.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import SessionMenu from './SessionMenu.vue';
+import SbIcon from './SbIcon.vue';
+import { treeName, treeBranch } from '../worktrees.js';
 import { sessionTitle, sessionSubtitle, sessionFirstPrompt, titlePending } from '../session-title.js';
 import { tick, fastTick } from '../time-tick.js';
 
 const session = computed(() => store.headerSession);
 const sessionId = computed(() => session.value?.sessionId);
+
+/** The session's working tree, when its project has several. */
+const tree = computed(() => {
+  const path = session.value?.projectPath;
+  const own = path && store.allProjects.find(p => p.projectPath === path);
+  if (!own?.tree) return null;
+  return own.worktreeOf || store.allProjects.some(p => p.worktreeOf === path) ? own : null;
+});
+
+// On the root: the chat and the side panel are placed against the header's height.
+watch(() => !!tree.value, (on) => {
+  document.documentElement.classList.toggle('has-tree-line', on);
+}, { immediate: true });
 
 const projectShortPath = computed(() => {
   // A group session's folder is `groups/group-3`, which says nothing. Its

@@ -108,6 +108,40 @@ const TOOLS = {
     always: 'Rename sessions without asking',
     fields: input => [{ kind: 'text', label: 'Name', value: input.name || 'Automatic title', strong: true }],
   },
+  create_worktree: {
+    question: 'Create a working tree?',
+    effect: 'Checks the branch out in a new folder next to the project',
+    allow: 'Create it',
+    always: 'Create working trees without asking',
+    fields: input => [
+      { kind: 'text', label: 'Branch', value: input.branch, strong: true },
+      input.base && { kind: 'text', label: 'From', value: input.base },
+      input.path && { kind: 'text', label: 'Folder', value: input.path },
+    ],
+  },
+  remove_worktree: {
+    question: 'Remove this working tree?',
+    effect: 'Deletes the folder from disk',
+    allow: 'Remove it',
+    // As with a deleted session: some of it cannot be brought back.
+    always: null,
+    warning: 'The folder is deleted. Uncommitted work is lost only if the request forces it.',
+    fields: input => [
+      { kind: 'text', label: 'Folder', value: input.path, strong: true },
+      input.force && { kind: 'text', label: 'Uncommitted work', value: 'deleted too' },
+      input.deleteBranch && { kind: 'text', label: 'Branch', value: 'deleted too' },
+    ],
+  },
+  set_worktree_alias: {
+    question: 'Label the working tree?',
+    effect: 'Shows under its name in the lists; the folder and branch keep theirs',
+    allow: 'Label it',
+    always: 'Label working trees without asking',
+    fields: input => [
+      { kind: 'text', label: 'Label', value: input.alias || 'None', strong: true },
+      input.path && { kind: 'text', label: 'Tree', value: input.path },
+    ],
+  },
   move_session_to_group: {
     question: 'Carry this session on as a group session?',
     effect: 'Opens a new session with the same conversation and archives this one',

@@ -9,5 +9,6 @@ window.TERMINAL_FONTS = {
   'disket-mono':      { label: 'Disket Mono',        family: "'Disket Mono', monospace" },
   'liberation-mono':  { label: 'Liberation Mono',    family: "'Liberation Mono', monospace" },
   'luculent':         { label: 'Luculent',           family: "'Luculent', monospace" },
-  'meslo':            { label: 'Meslo LG',           family: "'Meslo LG', monospace" },
+  'meslo':            { label: 'MesloLGM',           family: "'Meslo LG', monospace" },
+  'meslo-lgs-nf':     { label: 'MesloLGS NF',        family: "'MesloLGS NF', monospace" },
 };

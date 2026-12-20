@@ -160,6 +160,10 @@ const TOOLS = {
   },
   list_groups: { verb: 'Listed groups', icon: 'layers', kind: 'read' },
   git_status: { verb: 'Checked git', icon: 'git-branch', kind: 'read' },
+  list_worktrees: {
+    verb: 'Listed worktrees', icon: 'git-branch', kind: 'read',
+    detail: (input) => (input.projectPath ? baseName(input.projectPath) : ''),
+  },
   unpushed_work: { verb: 'Checked unpushed work', icon: 'git-fork', kind: 'read' },
   account_limits: { verb: 'Checked usage limits', icon: 'chart-no-axes-column', kind: 'read' },
   list_todos: { verb: 'Listed TODOs', icon: 'list-todo', kind: 'read' },
@@ -192,6 +196,18 @@ const TOOLS = {
   rename_session: {
     verb: 'Renamed session', icon: 'pencil', kind: 'write',
     detail: (input) => quoted(input.name, 80) || 'automatic title',
+  },
+  create_worktree: {
+    verb: 'Created worktree', icon: 'git-branch', kind: 'write',
+    detail: (input) => joinDetail(String(input.branch || ''), quoted(input.alias, 60)),
+  },
+  remove_worktree: {
+    verb: 'Removed worktree', icon: 'trash-2', kind: 'danger',
+    detail: (input) => joinDetail(baseName(input.path), input.force ? 'with uncommitted work' : '', input.deleteBranch ? 'and its branch' : ''),
+  },
+  set_worktree_alias: {
+    verb: 'Labelled worktree', icon: 'git-branch', kind: 'write',
+    detail: (input) => joinDetail(quoted(input.alias, 80) || 'no label', input.path ? baseName(input.path) : ''),
   },
   move_session_to_group: {
     verb: 'Moved session to a group', icon: 'layers', kind: 'write',

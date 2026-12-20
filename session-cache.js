@@ -6,6 +6,7 @@ const { deriveProjectPath } = require('./derive-project-path');
 const { readSessionFile, readSessionFileIncremental } = require('./read-session-file');
 const { encodeProjectPath } = require('./encode-project-path');
 const sessionGroups = require('./session-groups');
+const { groupTrees } = require('./worktrees');
 
 /**
  * Session cache module.
@@ -20,6 +21,9 @@ let getAccounts = () => [];
 // Directories that hold a session but are not a project the user has: the
 // manager chat's own home. Hidden outright rather than folded.
 let getInternalPaths = () => [];
+// The repositories' working trees, and what is remembered of removed ones:
+// { worktrees, parents(), remember() } — see worktrees.js.
+let trees = null;
 let deleteCachedFolder, getCachedByFolder, upsertCachedSessions, deleteCachedSession;
 let deleteSearchSession, upsertSearchEntries;
 let setFolderMeta, getFolderMeta, getAllFolderMeta, getAllMeta, getAllCached, getSetting, getMeta, setName, getAllProjectGitCounts;
@@ -31,6 +35,7 @@ function init(ctx) {
   getMainWindow = ctx.getMainWindow;
   log = ctx.log;
   if (ctx.getInternalPaths) getInternalPaths = ctx.getInternalPaths;
+  trees = ctx.trees || null;
   // DB functions
   deleteCachedFolder = ctx.db.deleteCachedFolder;
   getCachedByFolder = ctx.db.getCachedByFolder;
@@ -433,6 +438,21 @@ function buildProjectsFromCache(showArchived, snapshot = readProjectsSnapshot())
   }
 
   foldGroups(projectMap, snapshot);
+  if (trees) {
+    groupTrees(projectMap, {
+      worktrees: trees.worktrees,
+      hidden: hiddenProjects,
+      showHidden: showArchived,
+      parents: trees.parents(),
+      remember: trees.remember,
+      entry: projectPath => ({ folder: encodeProjectPath(projectPath), projectPath, sessions: [] }),
+    });
+  }
+  // A project whose only work is in its other trees is not an empty one.
+  const busy = new Set();
+  for (const p of projectMap.values()) {
+    if (p.sessions.length) busy.add(p.projectPath).add(p.worktreeOf);
+  }
 
   const projects = [];
   for (const proj of projectMap.values()) {
@@ -452,8 +472,7 @@ function buildProjectsFromCache(showArchived, snapshot = readProjectsSnapshot())
     // top, where the one entry that spans everything belongs.
     if (a.isGroupContainer !== b.isGroupContainer) return a.isGroupContainer ? -1 : 1;
     // Empty projects go to the bottom
-    if (a.sessions.length === 0 && b.sessions.length > 0) return 1;
-    if (b.sessions.length === 0 && a.sessions.length > 0) return -1;
+    if (busy.has(a.projectPath) !== busy.has(b.projectPath)) return busy.has(a.projectPath) ? -1 : 1;
     const aName = a.projectPath.split('/').filter(Boolean).pop() || a.projectPath;
     const bName = b.projectPath.split('/').filter(Boolean).pop() || b.projectPath;
     return aName.localeCompare(bName);

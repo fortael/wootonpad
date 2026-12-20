@@ -275,12 +275,15 @@ import { normalize } from '../message-normalizer.ts';
 import { modelLabels, defaultModelValue } from '../model-name.js';
 import { controlsFromTranscript } from '../session-controls.js';
 import {
-  renderViewItems, renderJsonlEntry, renderJsonlText, mergeLocalCommandEntries,
-  refreshWhen, mergeToolGroups, groupOfEntry, markToolDuration,
+  renderViewItems, renderJsonlText,
+  refreshWhen, mergeToolGroups, markToolDuration,
   applyToolResult, collapseToolBlock, refreshDayMarkers, refreshStamps, dayKey,
   adoptOrphanResults,
   mergeSlashOutput, renderUserPrompt,
 } from '../message-render.js';
+import {
+  paintRecords, paintStep, settleRows, placePlanCards, scrollToEnd, BOTTOM,
+} from '../transcript-paint.js';
 import {
   isImageType, mentionFor, baseName, shortBytes,
   promptText, promptContent, MAX_IMAGE_BYTES,
@@ -501,32 +504,9 @@ async function loadPlan() {
   }
 }
 
-/**
- * One step's work as chat rows. They are copies of rows that may also be in the
- * transcript, so they give up the ids by which a late result finds its call.
- */
-function renderStepWork(entries) {
-  const frag = renderWindow(entries);
-  for (const el of frag.querySelectorAll('[data-tool-use-id], [data-orphan-for]')) {
-    delete el.dataset.toolUseId;
-    delete el.dataset.orphanFor;
-  }
-  return frag;
-}
+const renderStepWork = entries => paintStep(entries, { toolNames, planCallIds });
 
-/** When an entry was sent — read off disk it is on the entry, live on its stamp. */
-function entryTime(el) {
-  return Number(el.dataset.ts || el.querySelector(':scope > .jsonl-when')?.dataset.ts) || 0;
-}
-
-/**
- * Keep the cards where they belong: a plan with work left goes under the latest
- * message, and a finished one stays with the turn that finished it — above the
- * next prompt, or above whatever the next plan began with.
- *
- * A node is moved only when it is in the wrong place: re-inserting one restarts
- * its spinner.
- */
+/** The cards into their places; the unfinished ones become part of the tail. */
 function placePlans() {
   const body = bodyRef.value;
   if (!body) return;
@@ -534,38 +514,12 @@ function placePlans() {
   for (const [id, node] of planNodes) {
     if (!cards.some(c => c.id === id)) { node.remove(); planNodes.delete(id); }
   }
-  if (!cards.length) { planTail = []; return; }
-
-  const entries = [...body.querySelectorAll(':scope > .jsonl-entry')]
-    .filter(el => !tailOrder().includes(el))
-    .map(el => ({ el, at: entryTime(el), prompt: el.classList.contains('jsonl-user') }));
-  const after = cards.map((card, i) => {
-    if (!card.doneAt) return null;
-    const nextPlan = cards[i + 1]?.startedAt || Infinity;
-    return entries.find(e => e.at > card.doneAt && (e.prompt || e.at >= nextPlan))?.el || null;
-  });
-  planTail = cards.filter((_, i) => !after[i]).map(c => planNode(c.id));
-
-  // Last first, so each has the one below it to stand on.
-  let below = null;
-  let belowFor;
-  for (let i = cards.length - 1; i >= 0; i--) {
-    const node = planNode(cards[i].id);
-    const next = after[i];
-    if (next && next === entries[0].el && historyHasMore) {
-      // Its turn is on a page not loaded yet; loadEarlier asks again.
-      node.remove();
-      continue;
-    }
-    if (belowFor !== next) {
-      belowFor = next;
-      const dayline = next?.previousElementSibling;
-      below = next ? (dayline?.classList.contains('sbx-dayline') ? dayline : next)
-        : (workingEl?.parentNode === body ? workingEl : null);
-    }
-    if (node.parentNode !== body || node.nextElementSibling !== below) body.insertBefore(node, below);
-    below = node;
-  }
+  planTail = cards.length ? placePlanCards(body, cards, planNode, {
+    skip: tailOrder(),
+    floor: workingEl,
+    // Its turn may be on a page not loaded yet; loadEarlier asks again.
+    moreAbove: historyHasMore,
+  }) : [];
 }
 
 watch(planList, () => { placePlans(); stickBottom(); }, { flush: 'post' });
@@ -607,16 +561,6 @@ function readScroll() {
   if (Math.abs(next.start - now.start) < 0.001 && Math.abs(next.end - now.end) < 0.001) return;
   viewSpan.value = next;
 }
-
-/**
- * Past the end, which the browser clamps to the end.
- *
- * `el.scrollTop = el.scrollHeight` reads a layout-dependent property before
- * writing one, so it forces the document to be laid out synchronously *twice*.
- * A number no transcript can reach does the same job with the read removed —
- * and this runs on every painted frame of every streamed answer.
- */
-const BOTTOM = 1e9;
 
 function stickBottom() {
   const el = bodyRef.value;
@@ -2340,51 +2284,8 @@ function armAutoPage() {
   maybePageUp();
 }
 
-/** Render one window into a fragment, newest last. Returns null if empty. */
-function renderWindow(rawEntries) {
-  const entries = mergeLocalCommandEntries(rawEntries || [])
-    .map(entry => stripPlanCalls(entry, planCallIds))
-    .filter(entry => !Array.isArray(entry.message?.content) || entry.message.content.length);
-  // A tool's result lands in a later entry than its call. Collect them first
-  // so each call renders with its own result folded in, as the transcript
-  // viewer does — and with it the entry's own timestamp, which is the only
-  // record of how long the call took once the session is over.
-  const results = new Map();
-  const toolTimes = new Map();
-  for (const entry of entries) {
-    const blocks = entry.message?.content || entry.content;
-    if (!Array.isArray(blocks)) continue;
-    for (const block of blocks) {
-      // Names are remembered for the whole view, not just this window: the next
-      // page up can carry the answer to a call this page already showed.
-      if (block.type === 'tool_use' && block.id) toolNames.set(block.id, block.name);
-      if (block.type === 'tool_result' && block.tool_use_id) {
-        results.set(block.tool_use_id, {
-          content: block.content || block.output || '',
-          isError: block.is_error === true,
-        });
-        if (entry.timestamp) toolTimes.set(block.tool_use_id, entry.timestamp);
-      }
-    }
-  }
-  const frag = document.createDocumentFragment();
-  const opts = { foldTools: true, timestamps: true, toolTimes, toolNames };
-  for (const entry of entries) {
-    const el = renderJsonlEntry(entry, results, opts);
-    if (!el) continue;
-    // Calls from consecutive entries are still one run of calls.
-    const incoming = groupOfEntry(el);
-    const open = groupOfEntry(frag.lastElementChild);
-    if (incoming && open) {
-      while (incoming.firstChild) open.appendChild(incoming.firstChild);
-      // The block is dated by its last call, so folding one in moves its time.
-      if (el.dataset.ts) frag.lastElementChild.dataset.ts = el.dataset.ts;
-      continue;
-    }
-    frag.appendChild(el);
-  }
-  return frag;
-}
+/** One page of the file as rows. */
+const renderWindow = entries => paintRecords(entries, { toolNames, planCallIds });
 
 async function loadHistory() {
   const id = sessionId.value;
@@ -2419,23 +2320,12 @@ async function loadHistory() {
     const frag = renderWindow(result.entries);
     // The plan can be read first, and it goes under what it is the plan for.
     if (frag.childNodes.length) body.insertBefore(frag, tail());
-    adoptOrphanResults(body);
     refreshTopAffordance();
-    shownDay = refreshDayMarkers(body);
-    refreshStamps(body);
+    shownDay = settleRows(body);
     placePlans();
-    // Over the next few frames, not once: every entry carries
-    // `content-visibility: auto`, so the transcript's height right after the
-    // first paint is an estimate that is about to be replaced by the real one.
     // Landing short of the bottom left the top sentinel in view, and from there
     // the session read itself into the document a page at a time.
-    let settle = 3;
-    const toBottom = () => {
-      body.scrollTop = BOTTOM;
-      if (--settle > 0) requestAnimationFrame(toBottom);
-      else readScroll();
-    };
-    toBottom();
+    scrollToEnd(body, readScroll);
   } catch {
     /* A session with no transcript yet is the normal case for a new one. */
   } finally {
@@ -2555,12 +2445,10 @@ async function loadEarlier(before) {
     topEl = null;
     // The page just prepended holds the calls that the results already on
     // screen are answers to. This is the moment they stop being loose.
-    adoptOrphanResults(body);
+    // It can also turn the day the old first message started into a day it no
+    // longer starts, so the separators are rebuilt rather than added to.
+    shownDay = settleRows(body);
     refreshTopAffordance();
-    // A prepended window can turn the day the old first message started into a
-    // day it no longer starts, so the separators are rebuilt rather than added to.
-    shownDay = refreshDayMarkers(body);
-    refreshStamps(body);
     placePlans();
 
     holdInPlace(body, held);

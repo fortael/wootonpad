@@ -369,7 +369,7 @@ body { display: flex; flex-direction: column; }
 .pv-save-btn, .pv-dialog-cancel, .settings-reset-btn,
 .file-panel-accept-btn, .file-panel-reject-btn,
 #file-panel-actions button,
-.sessions-more-toggle, .slug-group-more, .pv-wt-btn,
+.sessions-more-toggle, .slug-group-more,
 .pv-gen-style-btn, .pv-mr-link,
 .new-session-cancel-btn, .btn-green, .accounts-add-btn,
 .add-project-browse-btn, .projects-add-btn,
@@ -409,7 +409,7 @@ body { display: flex; flex-direction: column; }
 }
 
 /* ---- Text buttons: pill (filter chips, "+N older", worktree tabs) -- */
-.sessions-more-toggle, .slug-group-more, .pv-wt-btn,
+.sessions-more-toggle, .slug-group-more,
 .pv-gen-style-btn, .pv-mr-link {
   height: var(--hit-xs);
   padding: 0 var(--space-3);
@@ -449,7 +449,7 @@ body { display: flex; flex-direction: column; }
 .pv-save-btn:focus-visible, .pv-dialog-cancel:focus-visible,
 .settings-reset-btn:focus-visible, .file-panel-accept-btn:focus-visible,
 .file-panel-reject-btn:focus-visible, .sessions-more-toggle:focus-visible,
-.slug-group-more:focus-visible, .pv-wt-btn:focus-visible,
+.slug-group-more:focus-visible,
 .pv-gen-style-btn:focus-visible, .pv-mr-link:focus-visible,
 .new-session-cancel-btn:focus-visible, .btn-green:focus-visible,
 .accounts-add-btn:focus-visible, .add-project-browse-btn:focus-visible,
@@ -473,7 +473,7 @@ body { display: flex; flex-direction: column; }
 .pv-action-btn:disabled, .pv-save-btn:disabled,
 .pv-dialog-cancel:disabled, .settings-reset-btn:disabled,
 .file-panel-accept-btn:disabled, .file-panel-reject-btn:disabled,
-.pv-wt-btn:disabled, .pv-gen-style-btn:disabled,
+.pv-gen-style-btn:disabled,
 .new-session-cancel-btn:disabled, .btn-green:disabled,
 .accounts-add-btn:disabled, .add-project-browse-btn:disabled,
 .projects-add-btn:disabled, .sb-btn:disabled {
@@ -1302,15 +1302,39 @@ body { display: flex; flex-direction: column; }
   white-space: nowrap;
 }
 
-.worktree-new-btn,
-.worktree-hide-btn {
-  opacity: 0;
+/* A working tree's name with its label under it — TreeName.vue. */
+.sbx-treename {
+  display: inline-flex;
+  flex-direction: column;
+  min-width: 0;
 }
+.sbx-treename__line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.sbx-treename__name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sbx-treename__ref,
+.sbx-treename__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+  font-weight: var(--weight-regular);
+}
+.sbx-treename__ref { flex: 0 1000 auto; }
+.sbx-treename__label { font-size: var(--text-2xs); }
+.sbx-treename__input { width: 100%; height: var(--hit-xs); margin-top: 2px; font-size: var(--text-2xs); }
 
-.worktree-header:hover .worktree-new-btn,
-.worktree-header:hover .worktree-hide-btn {
-  opacity: 0.7;
-}
+.worktree-header.has-active-session .worktree-branch-icon { opacity: 1; }
+
+/* No width until the row is pointed at: the name has the whole of it. */
+.worktree-actions { display: none; flex-shrink: 0; }
+.worktree-header:hover .worktree-actions,
+.worktree-header:focus-within .worktree-actions { display: flex; }
+.worktree-actions button { opacity: 0.7; }
 
 .worktree-new-btn:hover {
   opacity: 1 !important;
@@ -2749,16 +2773,6 @@ body { display: flex; flex-direction: column; }
   font-family: var(--font-mono);
 }
 
-#jsonl-viewer-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: var(--space-2) var(--space-4);
-  /* A transcript's own layout is its own business: this keeps a message
-     arriving here from invalidating the sidebar, the board and everything else
-     sharing the document. */
-  contain: layout;
-}
-
 .jsonl-entry {
   margin-bottom: 2px;
   padding: var(--space-2) var(--space-4);
@@ -3708,6 +3722,11 @@ body { display: flex; flex-direction: column; }
 
 .settings-textarea { width: 100%; }
 
+/* An option of the one above it, with nothing to say while that one rules it out. */
+.settings-field--sub { padding-left: calc(var(--space-5) * 2); }
+.settings-field--sub.is-off .settings-label,
+.settings-field--sub.is-off .settings-description { opacity: 0.55; }
+
 .settings-field--column {
   flex-direction: column;
   align-items: stretch;
@@ -4469,6 +4488,50 @@ body.hide-avatars .grid-card-avatar {
   border-color: color-mix(in srgb, var(--green-500) 30%, transparent);
 }
 
+/* A project's other working tree, under its row in the Projects list. */
+.project-tree {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--hit-sm);
+  margin-left: var(--space-6);
+  padding: var(--space-1) var(--space-3);
+  border-left: 1px solid var(--border-subtle);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.project-tree:hover { background: var(--surface-card-hover); color: var(--text-primary); }
+.project-tree.active { background: var(--surface-selected); color: var(--text-primary); }
+.project-tree .sbx-treename { flex: 1 1 auto; }
+.project-tree__spacer { flex: 0 0 var(--space-1); }
+.project-tree__count { color: var(--text-disabled); font-size: var(--text-2xs); }
+.project-tree__new {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--hit-xs);
+  height: var(--hit-xs);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+  opacity: 0.8;
+}
+.project-tree:hover .project-tree__new,
+.project-tree__new.is-shown { display: inline-flex; }
+
+/* Hidden from the sessions list: still here, to be brought back. */
+.project-tree.is-hidden .sbx-treename,
+.project-tree.is-hidden > .sb-icon { opacity: 0.45; }
+
+.project-env-new { color: var(--status-warning); }
+.project-env-clean { color: var(--text-disabled); }
+.project-tree .project-env-added,
+.project-tree .project-env-deleted,
+.project-tree .project-env-new,
+.project-tree .project-env-clean { flex-shrink: 0; font-size: var(--text-2xs); }
+
 .project-card-header {
   display: flex;
   align-items: center;
@@ -4924,51 +4987,15 @@ body.hide-avatars .grid-card-avatar {
   text-overflow: ellipsis;
 }
 
-.pv-worktree-bar {
-  display: flex;
-  gap: var(--space-1);
-  padding: var(--space-2) var(--space-4) 0;
-  flex-wrap: wrap;
-}
-
-.pv-wt-btn {
-  border: 1px solid var(--border-strong);
-  background: transparent;
-  color: var(--text-secondary);
-}
-.pv-wt-btn:hover {
-  background: var(--surface-card-hover);
-  color: var(--text-primary);
-  border-color: var(--border-strong);
-}
-.pv-wt-btn.active {
-  background: var(--surface-selected-accent);
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-}
-.pv-wt-btn--deletable {
-  align-items: center;
-  gap: var(--space-1);
-}
-.pv-wt-del {
+.pv-tree {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--text-disabled);
-  cursor: pointer;
-  padding: 0;
-  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
-  flex-shrink: 0;
-  margin-left: 1px;
+  gap: var(--space-1);
+  min-width: 0;
 }
-.pv-wt-del:hover {
-  background: color-mix(in srgb, var(--status-danger) 20%, transparent);
-  color: var(--status-danger);
-}
+.pv-tree__select { max-width: 260px; }
+.pv-tree__btn { width: var(--hit-xs); padding: 0; }
+.pv-tree__input { width: 260px; height: var(--hit-xs); }
 
 .pv-wt-count-badge {
   display: inline-flex;

@@ -80,6 +80,14 @@ async function targetSession(sessionId, extra) {
   return id;
 }
 
+/** The same for a folder: the one named, or the calling session's own. */
+async function targetFolder(folder, extra) {
+  if (folder) return folder;
+  const own = dep('sessionFolder')(await targetSession(null, extra));
+  if (!own) throw new Error('pass the path: this session works in several projects');
+  return own;
+}
+
 // ── Formatting ────────────────────────────────────────────────────
 
 // Lists are capped rather than truncated silently: the tail of a 500-session
@@ -156,6 +164,8 @@ function projectLine(p) {
   if (p.changedCount) bits.push(`${p.changedCount} changed`);
   if (p.unpushedCount) bits.push(`${p.unpushedCount} unpushed`);
   if (p.isGroup) bits.push('group folder');
+  if (p.alias) bits.push(`label ${quoted(p.alias)}`);
+  if (p.worktreeOf) bits.push(`worktree of ${projectRef(p.worktreeOf)}`);
   return `${projectRef(p.projectPath)} — ${bits.join(' · ')}`;
 }
 
@@ -465,6 +475,22 @@ const SPECS = [
   },
 
   {
+    name: 'list_worktrees',
+    description: 'The git working trees of one repository, wherever they are on disk: path, branch, label and the sessions running in each. Use it to pick a free tree, or to see what each one is for.',
+    schema: {
+      projectPath: z.string().optional().describe('Absolute path of the project or any of its trees. Omit for the project this call comes from.'),
+    },
+    async handler({ projectPath }, extra) {
+      const { trees } = ok(dep('listWorktrees')(await targetFolder(projectPath, extra)), 'list_worktrees');
+      return trees.map((t) => {
+        const bits = [t.linked ? 'linked' : 'main', t.branch ? `branch ${t.branch}` : 'no branch'];
+        if (t.alias) bits.push(`label ${quoted(t.alias)}`);
+        return [`${projectRef(t.path)} — ${bits.join(' · ')}`, ...t.sessions.map(s => `  ${sessionLine(s)}`)].join('\n');
+      }).join('\n');
+    },
+  },
+
+  {
     name: 'unpushed_work',
     description: 'Every project carrying uncommitted changes or commits that have not been pushed — work that would be lost or forgotten. No arguments.',
     schema: {},
@@ -651,7 +677,7 @@ const SPECS = [
     name: 'create_group_session',
     description: 'Start one session that works across several repositories at once. WootonPad creates a shared working folder linking the projects, so the session can read and change all of them in a single conversation. Use this whenever a task spans more than one repo — a schema change and its clients, a rename across services — instead of starting one session per project and coordinating them by hand.',
     schema: {
-      projects: z.array(z.string()).min(2).describe('Absolute project paths; at least two.'),
+      projects: z.array(z.string()).min(2).describe('Absolute paths of projects or of their git working trees (list_worktrees); at least two.'),
       prompt: z.string().optional().describe('First message for the session.'),
       name: z.string().optional().describe('Title for the session and its group.'),
     },
@@ -677,6 +703,50 @@ const SPECS = [
       ok(dep('renameSession')(id, title), 'rename_session');
       const which = sessionId ? sessionRef(id) : `This session (${sessionRef(id)})`;
       return title ? `${which} is now called ${quoted(title)}.` : `${which} has its automatic title back.`;
+    },
+  },
+
+  {
+    name: 'create_worktree',
+    description: 'Check out a branch in a folder of its own, so work on it does not disturb the other trees. Uses the branch if it exists, here or on origin, and makes it otherwise. The tree shows up under its project in WootonPad; start work there with create_session on the returned path.',
+    schema: {
+      branch: z.string().describe('Branch name, e.g. feature/PROJ-123-retry-webhooks.'),
+      projectPath: z.string().optional().describe('Absolute path of the project or any of its trees. Omit for the project this call comes from.'),
+      base: z.string().optional().describe('What a new branch starts from, e.g. origin/develop. Default: what is checked out in projectPath.'),
+      path: z.string().optional().describe('Absolute path for the new folder. Default: next to the project, named <project>-<branch>.'),
+      alias: z.string().optional().describe('What will be worked on there, as with set_worktree_alias.'),
+    },
+    async handler({ branch, projectPath, base, path, alias }, extra) {
+      const made = ok(dep('createWorktree')(await targetFolder(projectPath, extra), { branch, base, path }), 'create_worktree');
+      if (alias) ok(dep('setWorktreeAlias')(made.path, alias), 'set_worktree_alias');
+      return `Created ${projectRef(made.path)} on branch ${made.branch}${alias ? `, labelled ${quoted(alias)}` : ''}.`;
+    },
+  },
+
+  {
+    name: 'remove_worktree',
+    description: 'Delete a linked git working tree\'s folder. Git refuses while it holds uncommitted or untracked work; force deletes that work for good, so use it only when the user said to throw it away. The branch is kept unless deleteBranch. Its sessions stay in the list.',
+    schema: {
+      path: z.string().describe('Absolute path of the tree, from list_worktrees.'),
+      force: z.boolean().optional().describe('Delete uncommitted work too. Only on the user\'s word.'),
+      deleteBranch: z.boolean().optional().describe('Delete its branch as well, merged or not. Only on the user\'s word.'),
+    },
+    async handler({ path, force, deleteBranch }) {
+      const { branch } = ok(dep('removeWorktree')(path, { force: !!force, deleteBranch: !!deleteBranch }), 'remove_worktree');
+      return `Removed the working tree at ${path}${branch ? ` and branch ${branch}` : ''}.`;
+    },
+  },
+
+  {
+    name: 'set_worktree_alias',
+    description: 'Label a git working tree with what is being worked on in it now, e.g. "DEV-123 Change button color". This is what the user means by giving a worktree a label, alias or name: it shows under the folder\'s name in WootonPad\'s lists, and the folder and the branch keep theirs. Set it when a tree is switched to another task. Works for the main tree too. An empty alias takes the label off.',
+    schema: {
+      alias: z.string().describe('What is being worked on there, under about 60 characters; "" to remove.'),
+      path: z.string().optional().describe('Absolute path of the tree. Omit for the one this session was started in; give it when the work is in another tree.'),
+    },
+    async handler({ alias, path }, extra) {
+      const { tree } = ok(dep('setWorktreeAlias')(await targetFolder(path, extra), alias), 'set_worktree_alias');
+      return tree.alias ? `${projectRef(tree.path)} is labelled ${quoted(tree.alias)}.` : `${projectRef(tree.path)} has no label now.`;
     },
   },
 
@@ -917,7 +987,7 @@ const TOOL_NAMES = SPECS.map(s => s.name);
 const READ_ONLY_TOOLS = new Set([
   'list_projects', 'list_sessions', 'read_session', 'read_sessions', 'peek_active_sessions', 'search_sessions',
   'list_groups', 'git_status', 'unpushed_work', 'account_limits', 'list_todos', 'todo_agenda',
-  'list_project_files', 'read_project_file', 'list_containers',
+  'list_project_files', 'read_project_file', 'list_containers', 'list_worktrees',
 ]);
 
 /** One parameter row, from the JSON Schema zod derives for a tool's input. */
@@ -1027,7 +1097,8 @@ past sessions, see what is running, start, steer and stop sessions, start group
 sessions over several projects, read git state, TODO notes and account limits.
 
 rename_session titles the session you are in, and move_session_to_group carries
-it on over several repositories; neither needs a session id.
+it on over several repositories; set_worktree_alias names the git working tree
+you are in. None of them needs an id.
 
 Sessions are written @session:<uuid> and projects @project:<absolute path>;
 pass the bare uuid or path to a tool. A session you start works on its own in

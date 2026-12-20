@@ -91,6 +91,8 @@
   padding: 0;
 }
 
+.sb-gavatar.sbx-unread__monogram { border-radius: var(--radius-full); }
+
 .session-group-avatar {
   /* On the first line of the title, like the status dot beside it: the row
      aligns to the top, and the title's first line is ~20px tall, so an 18px
@@ -384,7 +386,8 @@
   flex: none;
 }
 
-.sbx-groupdlg__name { color: var(--text-primary); }
+.sbx-groupdlg__row.is-tree { padding-left: calc(var(--space-6) + var(--space-2)); }
+.sbx-groupdlg__busy { color: var(--status-running); }
 
 .sbx-groupdlg__path {
   margin-left: auto;
@@ -554,8 +557,10 @@
 /* The assistant is not a session in a repository, and should not look like
    one at a glance: a violet→pink accent runs through its header, its bubbles,
    its composer and its sidebar. Everything else stays the app's own surfaces,
-   so the chat's scroll-fade and panel islands still match their background. */
+   so the chat's scroll-fade and panel islands still match their background.
+   The mascot in Settings wears it too: its suit is this colour. */
 .sbx-chatview,
+.sbx-mascot,
 #chat-sidebar-content {
   --chat-accent: var(--purple-400);
   --chat-accent-2: #ec6fb0;

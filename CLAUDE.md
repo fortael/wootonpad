@@ -75,6 +75,7 @@ WootonPad = **Electron app**. Session manager + IDE emulator for Claude Code CLI
 | `usage-ledger.js` | Usage stats arithmetic: token rows from transcripts, prices as weights, splitting each rise of a plan meter over the replies behind it, per-day/per-project summary. Pure |
 | `usage-stats.js` | Usage stats side effects: `workers/usage-scan.js` (incremental transcript read), limit readings (usage API poll + `rate_limit_event`), the queries behind `UsageStats.vue` |
 | `session-handover.js` | What an agent may ask about its own session: which one it is (tool call id → session, from the PreToolUse hook), and carrying it on as a group session with its history. Behind `rename_session` and `move_session_to_group` |
+| `worktrees.js` | A repository's working trees and their aliases, from git's own files; groups project entries by them |
 | `session-groups.js` | Group sessions: `<configDir>/groups/group-N` folders, `wooton-group.json` manifest, generated CLAUDE.md |
 | `chat-agent.js` | Chat tab assistant: persistent per-account SDK session in `<configDir>/wooton-chat`, its system prompt |
 | `wooton-mcp.js` | In-process MCP server (`mcp__wooton__*`) giving the assistant the app's own tools; formatting only, deps from `main.js` |
@@ -101,6 +102,22 @@ On session start `main.js` calls `startMcpServer()`: binds a WebSocket server on
 ### Settings
 
 Settings live in SQLite (`settings` table), keyed `"global"` or `"project:<path>"`. Defaults in `SETTING_DEFAULTS` in `main.js`. Renderer always calls `getEffectiveSettings(projectPath)` for merged global+project values.
+
+### Working trees
+
+Which project is a git worktree of which is read from git's own files
+(`worktrees.js`, no `git` process), never from the path — a tree can be
+anywhere. `groupTrees` marks project entries with `tree` and, on linked ones,
+`worktreeOf`, and adds trees nothing was done in yet; the renderer only reads
+those (`splitTrees` in `src/vue/worktrees.js`). A project with several trees is
+drawn as a group of them, its main tree included. A tree's alias — its label,
+what is worked on there — is shown under its folder name (`TreeName.vue`), never
+in its place, and is
+`wooton-alias` in its folder inside `.git` (git has no description for a tree),
+so it goes when the tree does. Removed trees stay under their project while they
+have sessions: the `worktreeParents` setting remembers whose they were. Agents
+get `list_worktrees`, `create_worktree`, `set_worktree_alias` and
+`remove_worktree` (asks first).
 
 ### Several accounts at once
 

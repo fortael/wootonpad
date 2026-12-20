@@ -135,7 +135,7 @@ const board = computed(() => {
       const col = byId.get(colId);
       col.groups.push({
         projectPath: project.projectPath,
-        label: project.isGroupContainer ? 'Grouped sessions' : shortPath(project.projectPath),
+        label: project.isGroupContainer ? 'Grouped sessions' : [shortPath(project.projectPath), project.tree?.alias].filter(Boolean).join(' · '),
         isGroupContainer: !!project.isGroupContainer,
         items,
       });

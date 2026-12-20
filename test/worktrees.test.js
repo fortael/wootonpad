@@ -1,0 +1,103 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const { createWorktrees, groupTrees, ALIAS_FILE } = require('../worktrees');
+
+/** A repository with two linked trees: one beside it, one somewhere else. */
+function repo(t) {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wooton-trees-')));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const main = path.join(home, 'app');
+  fs.mkdirSync(main);
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: main, stdio: 'pipe' }).toString();
+  git('init', '-q', '-b', 'main');
+  git('commit', '-q', '--allow-empty', '-m', 'i');
+  const beside = path.join(home, 'app2');
+  const far = path.join(home, 'elsewhere', 'deep', 'x');
+  git('worktree', 'add', '-q', '-b', 'feature/one', beside);
+  git('worktree', 'add', '-q', '--detach', far);
+  return { home, main, beside, far, git, trees: createWorktrees({ fs }) };
+}
+
+test('trees are found wherever they are, from any of them', (t) => {
+  const { main, beside, far, trees } = repo(t);
+  const seen = trees.treesOf(main).map(x => [x.path, x.branch, x.linked]);
+  assert.deepEqual(seen[0], [main, 'main', false]);
+  assert.deepEqual(seen.slice(1).sort(), [[beside, 'feature/one', true], [far, '', true]].sort());
+  assert.deepEqual(trees.treesOf(far).map(x => x.path), seen.map(x => x[0]));
+  assert.equal(trees.treeAt(beside).main, main);
+  assert.equal(trees.treeAt(path.dirname(beside)), null);
+});
+
+test('a submodule and a plain folder are nobody\'s tree', (t) => {
+  const { home, main, trees } = repo(t);
+  const sub = path.join(home, 'sub');
+  fs.mkdirSync(sub);
+  fs.writeFileSync(path.join(sub, '.git'), 'gitdir: ../app/.git\n');
+  assert.deepEqual(trees.treesOf(sub), []);
+  assert.deepEqual(trees.treesOf(home), []);
+  assert.ok(trees.treeAt(main));
+});
+
+test('an alias is kept in git, invisible to status, and leaves with the tree', (t) => {
+  const { main, beside, git, trees } = repo(t);
+  const inside = path.join(beside, 'src');
+  fs.mkdirSync(inside);
+  assert.equal(trees.setAlias(inside, ' PROJ-1\n Retry ').tree.path, beside);
+  assert.equal(trees.treeAt(beside).alias, 'PROJ-1 Retry');
+  assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: beside }).toString(), '');
+  trees.setAlias(main, 'Hotfix');
+  assert.equal(trees.treeAt(main).alias, 'Hotfix');
+  assert.equal(trees.setAlias(main, '').tree.alias, '');
+  assert.equal(trees.treeAt(main).alias, '');
+  git('worktree', 'remove', beside);
+  trees.forget();
+  assert.equal(trees.treesOf(main).length, 2);
+  assert.ok(!execFileSync('find', [path.join(main, '.git'), '-name', ALIAS_FILE]).toString());
+  assert.equal(trees.setAlias(os.tmpdir(), 'x').ok, false);
+});
+
+test('projects are marked as trees, and missing ones are added', (t) => {
+  const { main, beside, far, trees } = repo(t);
+  const entry = projectPath => ({ projectPath, sessions: [] });
+  const run = (paths, { hidden = [], parents = {} } = {}) => {
+    const projects = new Map(paths.map(p => [p, { projectPath: p, sessions: [{}] }]));
+    const kept = {};
+    groupTrees(projects, { worktrees: trees, hidden: new Set(hidden), parents, remember: (a, b) => { kept[a] = b; }, entry });
+    return { projects, kept };
+  };
+  const { projects, kept } = run([beside]);
+  assert.deepEqual([...projects.keys()].sort(), [main, beside, far].sort());
+  assert.equal(projects.get(main).worktreeOf, undefined);
+  assert.equal(projects.get(beside).worktreeOf, main);
+  assert.deepEqual(kept, { [beside]: main, [far]: main });
+
+  // Hidden ones are not brought back, the project itself included.
+  assert.deepEqual([...run([main], { hidden: [far] }).projects.keys()], [main, beside]);
+  assert.deepEqual([...run([beside], { hidden: [main] }).projects.keys()], [beside]);
+
+  // Unless asked for: the Projects tab lists them, marked.
+  const all = new Map([[main, entry(main)]]);
+  groupTrees(all, { worktrees: trees, hidden: new Set([far]), showHidden: true, parents: {}, remember() {}, entry });
+  assert.deepEqual([...all.values()].map(p => !!p.hidden), [false, ...trees.treesOf(main).slice(1).map(x => x.path === far)]);
+});
+
+test('a removed tree keeps its sessions under its project', (t) => {
+  const { main, trees } = repo(t);
+  const gone = '/gone/tree';
+  const projects = new Map([
+    [gone, { projectPath: gone, sessions: [{}] }],
+    ['/gone/empty', { projectPath: '/gone/empty', sessions: [] }],
+    [`${main}/.claude/worktrees/w`, { projectPath: `${main}/.claude/worktrees/w`, sessions: [{}] }],
+  ]);
+  groupTrees(projects, {
+    worktrees: trees, hidden: new Set(), parents: { [gone]: main, '/gone/empty': main }, remember() {}, entry: p => ({ projectPath: p, sessions: [] }),
+  });
+  assert.equal(projects.get(gone).worktreeOf, main);
+  assert.equal(projects.get(gone).tree.gone, true);
+  assert.equal(projects.has('/gone/empty'), false);
+  assert.equal(projects.get(`${main}/.claude/worktrees/w`).worktreeOf, main);
+});

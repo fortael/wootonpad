@@ -5,6 +5,7 @@
 // two would come to disagree about how many there are, so the count lives here.
 
 import { filterSessions } from './session-filter.js';
+import { treeTitle } from './worktrees.js';
 
 /**
  * The rules SessionBoardApp applies, minus the project filter — these counts
@@ -45,7 +46,7 @@ export function boardProjectRows(store) {
       projectPath: project.projectPath,
       name: project.isGroupContainer
         ? 'Grouped sessions'
-        : (project.projectPath.split('/').filter(Boolean).pop() || project.projectPath),
+        : treeTitle(project),
       count,
       // The new-session popover needs the project itself, not just its path.
       project,

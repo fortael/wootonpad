@@ -1,0 +1,56 @@
+<template>
+  <!-- A working tree's folder and branch, and under them the label: what is
+       being worked on there. The label is added to the name, never put in its
+       place — the folder is how the tree is found on disk. -->
+  <span class="sbx-treename">
+    <span class="sbx-treename__line">
+      <span class="sbx-treename__name">{{ treeName(project) }}</span>
+      <span v-if="project.tree?.gone" class="sbx-treename__ref">removed</span>
+      <span v-else-if="treeBranch(project)" class="sbx-treename__ref">{{ treeBranch(project) }}</span>
+    </span>
+    <input
+      v-if="editing"
+      ref="inputRef"
+      v-model="text"
+      class="settings-input sbx-treename__input"
+      type="text"
+      placeholder="What is being worked on here"
+      aria-label="Label of this working tree"
+      @click.stop
+      @keydown.enter.prevent="save"
+      @keydown.esc.stop="editing = false"
+      @blur="save"
+    />
+    <span v-else-if="project.tree?.alias" class="sbx-treename__label">{{ project.tree.alias }}</span>
+  </span>
+</template>
+
+<script setup>
+import { nextTick, ref } from 'vue';
+import { treeName, treeBranch } from '../worktrees.js';
+
+const props = defineProps({ project: { type: Object, required: true } });
+
+const editing = ref(false);
+const text = ref('');
+const inputRef = ref(null);
+
+async function edit() {
+  text.value = props.project.tree?.alias || '';
+  editing.value = true;
+  await nextTick();
+  inputRef.value?.focus();
+  inputRef.value?.select();
+}
+
+async function save() {
+  // Enter takes the field away, which blurs it: once is enough.
+  if (!editing.value) return;
+  editing.value = false;
+  if (text.value.trim() === (props.project.tree?.alias || '')) return;
+  const res = await window.api.setWorktreeAlias(props.project.projectPath, text.value);
+  if (!res?.ok) alert(res?.error || 'Could not save the label');
+}
+
+defineExpose({ edit });
+</script>

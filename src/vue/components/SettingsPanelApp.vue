@@ -115,39 +115,6 @@
             <div class="settings-field">
               <div class="settings-field-info">
                 <div class="settings-field-header">
-                  <span class="settings-label">Worktree</span>
-                  <label v-if="isProject" class="settings-use-global">
-                    <input type="checkbox" :checked="useGlobal.worktree" @change="toggleGlobal('worktree', $event.target.checked)" />
-                    Use global default
-                  </label>
-                </div>
-                <div class="settings-description">Enable worktree for new sessions</div>
-              </div>
-              <div class="settings-field-control">
-                <SbSwitch v-model="form.worktree" :disabled="isProject && useGlobal.worktree" />
-              </div>
-            </div>
-
-            <div class="settings-field">
-              <div class="settings-field-info">
-                <div class="settings-field-header">
-                  <span class="settings-label">Worktree Name</span>
-                  <label v-if="isProject" class="settings-use-global">
-                    <input type="checkbox" :checked="useGlobal.worktreeName" @change="toggleGlobal('worktreeName', $event.target.checked)" />
-                    Use global default
-                  </label>
-                </div>
-                <div class="settings-description">Custom name for worktree branches</div>
-              </div>
-              <div class="settings-field-control">
-                <input type="text" class="settings-input" v-model="form.worktreeName"
-                  placeholder="auto" :disabled="isProject && useGlobal.worktreeName" style="width:140px" />
-              </div>
-            </div>
-
-            <div class="settings-field">
-              <div class="settings-field-info">
-                <div class="settings-field-header">
                   <span class="settings-label">Chrome</span>
                   <label v-if="isProject" class="settings-use-global">
                     <input type="checkbox" :checked="useGlobal.chrome" @change="toggleGlobal('chrome', $event.target.checked)" />
@@ -161,22 +128,6 @@
               </div>
             </div>
 
-            <div class="settings-field settings-field-wide">
-              <div class="settings-field-info">
-                <div class="settings-field-header">
-                  <span class="settings-label">Additional Directories</span>
-                  <label v-if="isProject" class="settings-use-global">
-                    <input type="checkbox" :checked="useGlobal.addDirs" @change="toggleGlobal('addDirs', $event.target.checked)" />
-                    Use global default
-                  </label>
-                </div>
-                <div class="settings-description">Extra directories to include in Claude sessions</div>
-              </div>
-              <div class="settings-field-control">
-                <input type="text" class="settings-input" v-model="form.addDirs"
-                  placeholder="/path/to/dir1, /path/to/dir2" :disabled="isProject && useGlobal.addDirs" />
-              </div>
-            </div>
           </div>
 
           <!-- ── How a session is launched ────────────────────────── -->
@@ -200,8 +151,7 @@
               </div>
             </div>
 
-            <!-- The rest of launching is one answer for the whole app: which
-                 shell it runs in, which IDE it talks to. Not per-project. -->
+            <!-- Which shell it runs in is one answer for the whole app. -->
             <template v-if="!isProject">
               <div class="settings-field">
                 <div class="settings-field-info">
@@ -213,16 +163,6 @@
                     <option value="auto">Auto (detect)</option>
                     <option v-for="p in shellProfiles" :key="p.id" :value="p.id">{{ p.name }}</option>
                   </select>
-                </div>
-              </div>
-
-              <div class="settings-field">
-                <div class="settings-field-info">
-                  <span class="settings-label">IDE Emulation</span>
-                  <div class="settings-description">Emulate an IDE so Claude can open files and diffs in a side panel. Disable to use your own IDE instead. Changes take effect for new sessions only.</div>
-                </div>
-                <div class="settings-field-control">
-                  <SbSwitch v-model="form.mcpEmulation" />
                 </div>
               </div>
             </template>
@@ -252,6 +192,100 @@
 
         <!-- ══ Appearance (global only) ═══════════════════════════ -->
         <template v-if="tab === 'appearance' && !isProject">
+          <!-- ── The app's own chrome ───────────────────────────── -->
+          <div class="settings-section">
+            <div class="settings-section-title">Interface</div>
+
+            <div class="settings-field settings-field-wide">
+              <div class="settings-field-info">
+                <span class="settings-label">App Font</span>
+                <div class="settings-description">Font for the application interface (sidebar, labels, viewer)</div>
+              </div>
+              <div class="settings-field-control settings-font-control">
+                <select class="settings-select" v-model="form.uiFont">
+                  <option v-for="(font, key) in terminalFonts" :key="key" :value="key">{{ font.label }}</option>
+                </select>
+                <span
+                  class="settings-font-preview"
+                  :style="{
+                    fontFamily: terminalFonts[form.uiFont]?.family,
+                    fontSize: form.uiFontSize + 'px',
+                    lineHeight: form.uiLineHeight,
+                  }"
+                >
+                  Wooton Pad — 42 sessions
+                </span>
+              </div>
+            </div>
+
+            <div class="settings-field settings-field-wide">
+              <div class="settings-field-info">
+                <span class="settings-label">App Size</span>
+                <div class="settings-description">Scales the whole interface type scale and its line height</div>
+              </div>
+              <div class="settings-field-control sbx-metrics">
+                <label class="sbx-metric">
+                  <span class="sbx-metric__label">Size</span>
+                  <input class="sbx-metric__range" type="range" min="10" max="20" step="1" v-model.number="form.uiFontSize">
+                  <span class="sbx-metric__value">{{ form.uiFontSize }}px</span>
+                </label>
+                <label class="sbx-metric">
+                  <span class="sbx-metric__label">Line height</span>
+                  <input class="sbx-metric__range" type="range" min="1.1" max="2.2" step="0.05" v-model.number="form.uiLineHeight">
+                  <span class="sbx-metric__value">{{ form.uiLineHeight.toFixed(2) }}</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="settings-field">
+              <div class="settings-field-info">
+                <span class="settings-label">Chat view</span>
+                <div class="settings-description">Show sessions as a chat. Switch it off to work with Claude Code in a terminal instead — same Claude, same account, same transcript. Applies the next time a session is started or resumed.</div>
+              </div>
+              <div class="settings-field-control">
+                <SbSwitch v-model="form.sdkMode" />
+              </div>
+            </div>
+
+            <!-- Part of the choice above: the chat gets its diffs and
+                 questions from the SDK and has no use for it. -->
+            <div class="settings-field settings-field--sub" :class="{ 'is-off': form.sdkMode }">
+              <div class="settings-field-info">
+                <span class="settings-label">IDE Emulation</span>
+                <div class="settings-description">
+                  Terminal sessions only. Claude Code takes WootonPad for its editor: its edits open as diffs in the
+                  side panel, to accept, reject or correct, and so do the files it wants to show. Switched off, it asks
+                  in the terminal and can connect to your own IDE.
+                  <template v-if="form.sdkMode">Switch Chat view off to use it.</template>
+                </div>
+              </div>
+              <div class="settings-field-control">
+                <SbSwitch v-model="form.mcpEmulation" :disabled="form.sdkMode" />
+              </div>
+            </div>
+
+            <div class="settings-field">
+              <div class="settings-field-info">
+                <span class="settings-label">Reduce motion</span>
+                <div class="settings-description">Stop board cards from flying between columns when a session changes state. Already off if your system asks for reduced motion.</div>
+              </div>
+              <div class="settings-field-control">
+                <SbSwitch v-model="form.reduceMotion" />
+              </div>
+            </div>
+
+            <div class="settings-field">
+              <div class="settings-field-info">
+                <span class="settings-label">Show Avatars</span>
+                <div class="settings-description">Show project initials avatars on session groups and grid cards</div>
+              </div>
+              <div class="settings-field-control">
+                <SbSwitch v-model="form.showAvatars" />
+              </div>
+            </div>
+          </div>
+
+          <!-- ── Terminal sessions ──────────────────────────────── -->
           <div class="settings-section">
             <div class="settings-section-title">Terminal</div>
 
@@ -318,82 +352,6 @@
               </div>
             </div>
 
-          </div>
-
-          <!-- ── The app's own chrome ───────────────────────────── -->
-          <div class="settings-section">
-            <div class="settings-section-title">Interface</div>
-
-            <div class="settings-field settings-field-wide">
-              <div class="settings-field-info">
-                <span class="settings-label">App Font</span>
-                <div class="settings-description">Font for the application interface (sidebar, labels, viewer)</div>
-              </div>
-              <div class="settings-field-control settings-font-control">
-                <select class="settings-select" v-model="form.uiFont">
-                  <option v-for="(font, key) in terminalFonts" :key="key" :value="key">{{ font.label }}</option>
-                </select>
-                <span
-                  class="settings-font-preview"
-                  :style="{
-                    fontFamily: terminalFonts[form.uiFont]?.family,
-                    fontSize: form.uiFontSize + 'px',
-                    lineHeight: form.uiLineHeight,
-                  }"
-                >
-                  Wooton Pad — 42 sessions
-                </span>
-              </div>
-            </div>
-
-            <div class="settings-field settings-field-wide">
-              <div class="settings-field-info">
-                <span class="settings-label">App Size</span>
-                <div class="settings-description">Scales the whole interface type scale and its line height</div>
-              </div>
-              <div class="settings-field-control sbx-metrics">
-                <label class="sbx-metric">
-                  <span class="sbx-metric__label">Size</span>
-                  <input class="sbx-metric__range" type="range" min="10" max="20" step="1" v-model.number="form.uiFontSize">
-                  <span class="sbx-metric__value">{{ form.uiFontSize }}px</span>
-                </label>
-                <label class="sbx-metric">
-                  <span class="sbx-metric__label">Line height</span>
-                  <input class="sbx-metric__range" type="range" min="1.1" max="2.2" step="0.05" v-model.number="form.uiLineHeight">
-                  <span class="sbx-metric__value">{{ form.uiLineHeight.toFixed(2) }}</span>
-                </label>
-              </div>
-            </div>
-
-            <div class="settings-field">
-              <div class="settings-field-info">
-                <span class="settings-label">Chat view (experimental)</span>
-                <div class="settings-description">Render sessions as a chat instead of a terminal. Same Claude, same account, same transcript on disk — it drives the CLI through the Agent SDK rather than a terminal. New sessions only; existing ones keep their terminal.</div>
-              </div>
-              <div class="settings-field-control">
-                <SbSwitch v-model="form.sdkMode" />
-              </div>
-            </div>
-
-            <div class="settings-field">
-              <div class="settings-field-info">
-                <span class="settings-label">Reduce motion</span>
-                <div class="settings-description">Stop board cards from flying between columns when a session changes state. Already off if your system asks for reduced motion.</div>
-              </div>
-              <div class="settings-field-control">
-                <SbSwitch v-model="form.reduceMotion" />
-              </div>
-            </div>
-
-            <div class="settings-field">
-              <div class="settings-field-info">
-                <span class="settings-label">Show Avatars</span>
-                <div class="settings-description">Show project initials avatars on session groups and grid cards</div>
-              </div>
-              <div class="settings-field-control">
-                <SbSwitch v-model="form.showAvatars" />
-              </div>
-            </div>
           </div>
 
           <!-- ── How much of the list is shown ──────────────────── -->
@@ -643,15 +601,17 @@
                what a tool returns — see wooton-mcp.js. -->
           <div v-if="tab === 'assistant' && !isProject && mcpInfo" class="settings-section">
             <div class="settings-section-title">
-              What Buddy can do <span v-if="mcpInfo.dev" class="sbx-mcptools__dev">dev</span>
+              Wooton MCP <span v-if="mcpInfo.dev" class="sbx-mcptools__dev">dev</span>
             </div>
             <div class="settings-section-note">
+              What Buddy works with, and what Buddy MCP gives to agents outside the app — one set
+              of tools, one set of rules.
               {{ mcpInfo.tools.length }} tools ·
               {{ toolCount('auto') }} run when it asks for them ·
               {{ toolCount('ask') }} ask you first ·
               {{ toolCount('off') }} switched off.
-              Never given: <code v-for="(name, i) in mcpInfo.forbidden" :key="name">{{ name }}{{ i < mcpInfo.forbidden.length - 1 ? ', ' : '' }}</code>.
-              A change takes effect on Buddy's next message: it restarts with the tools it is given.
+              Never given to Buddy: <code v-for="(name, i) in mcpInfo.forbidden" :key="name">{{ name }}{{ i < mcpInfo.forbidden.length - 1 ? ', ' : '' }}</code>.
+              A change takes effect on Buddy's next message, where it restarts, and at once for other agents.
             </div>
 
             <div
@@ -948,16 +908,13 @@ const form = reactive({
   model: '',
   effort: '',
   permissionMode: '',
-  worktree: false,
-  worktreeName: '',
   chrome: false,
   preLaunchCmd: '',
-  addDirs: '',
   visibleSessionCount: 10,
   sessionMaxAgeDays: 3,
   terminalTheme: 'wootonpadDark',
-  mcpEmulation: true,
-  sdkMode: false,
+  mcpEmulation: false,
+  sdkMode: true,
   reduceMotion: false,
   shellProfile: 'auto',
   showAvatars: true,
@@ -1056,11 +1013,8 @@ const useGlobal = reactive({
   permissionMode: true,
   model: true,
   effort: true,
-  worktree: true,
-  worktreeName: true,
   chrome: true,
   preLaunchCmd: true,
-  addDirs: true,
 });
 
 let originalMcpEmulation = true;
@@ -1087,7 +1041,7 @@ async function loadSettings() {
   const current = (await window.api.getSetting(settingsKey.value)) || {};
   const global = isProject.value ? ((await window.api.getSetting('global')) || {}) : {};
 
-  const overrideFields = ['permissionMode', 'model', 'effort', 'worktree', 'worktreeName', 'chrome', 'preLaunchCmd', 'addDirs'];
+  const overrideFields = ['permissionMode', 'model', 'effort', 'chrome', 'preLaunchCmd'];
   for (const field of overrideFields) {
     if (isProject.value) {
       useGlobal[field] = isUsingGlobal(current, field);
@@ -1099,8 +1053,8 @@ async function loadSettings() {
     form.visibleSessionCount = current.visibleSessionCount ?? 10;
     form.sessionMaxAgeDays = current.sessionMaxAgeDays ?? 3;
     form.terminalTheme = window.resolveTerminalTheme?.(current.terminalTheme) ?? current.terminalTheme ?? 'wootonpadDark';
-    form.mcpEmulation = current.mcpEmulation !== false;
-    form.sdkMode = current.sessionMode === 'sdk';
+    form.mcpEmulation = current.mcpEmulation === true;
+    form.sdkMode = current.sessionMode !== 'pty';
     form.reduceMotion = current.reduceMotion === true;
     form.shellProfile = current.shellProfile ?? 'auto';
     form.showAvatars = current.showAvatars !== false;
@@ -1137,7 +1091,7 @@ async function loadSettings() {
 }
 
 function getDefault(field) {
-  const defaults = { permissionMode: '', model: '', effort: '', worktree: false, worktreeName: '', chrome: false, preLaunchCmd: '', addDirs: '' };
+  const defaults = { permissionMode: '', model: '', effort: '', chrome: false, preLaunchCmd: '' };
   return defaults[field];
 }
 
@@ -1151,7 +1105,7 @@ async function save() {
   let settings = {};
 
   if (isProject.value) {
-    const overrideFields = ['permissionMode', 'model', 'effort', 'worktree', 'worktreeName', 'chrome', 'preLaunchCmd', 'addDirs'];
+    const overrideFields = ['permissionMode', 'model', 'effort', 'chrome', 'preLaunchCmd'];
     for (const field of overrideFields) {
       if (!useGlobal[field]) {
         settings[field] = form[field];
@@ -1164,12 +1118,9 @@ async function save() {
       permissionMode: form.permissionMode || null,
       model: form.model || null,
       effort: form.effort || null,
-      worktree: form.worktree,
-      worktreeName: form.worktreeName,
-      chrome: form.chrome,
+              chrome: form.chrome,
       preLaunchCmd: form.preLaunchCmd,
-      addDirs: form.addDirs,
-      visibleSessionCount: form.visibleSessionCount || 10,
+          visibleSessionCount: form.visibleSessionCount || 10,
       sessionMaxAgeDays: form.sessionMaxAgeDays || 3,
       terminalTheme: form.terminalTheme || 'wootonpadDark',
       mcpEmulation: form.mcpEmulation,

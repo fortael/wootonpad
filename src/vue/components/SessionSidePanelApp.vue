@@ -263,7 +263,7 @@
         >
           <ProjectAvatar class="sbx-grouppane__avatar" :project-path="gp" />
           <span class="sbx-grouppane__name" @click="openProject(gp)">{{ baseOf(gp) }}</span>
-          <span class="sbx-grouppane__path">{{ shortOf(gp) }}</span>
+          <span class="sbx-grouppane__path">{{ labelOf(gp) || shortOf(gp) }}</span>
           <span class="sbx-sidepanel__spacer"></span>
           <span v-if="groupCounts[gp]?.changedCount" class="sbx-sidepanel__subcount">{{ groupCounts[gp].changedCount }}</span>
           <span v-if="groupCounts[gp]?.unpushedCount" class="sbx-sidepanel__subcount is-unpushed">{{ groupCounts[gp].unpushedCount }}↑</span>
@@ -757,6 +757,8 @@ const gitMsgError = ref(false);
 const changesView = ref('files');   // 'files' | 'commits'
 const confirmPush = ref(false);
 const gitUser = ref({ name: '', email: '' });
+/** What a group's project is being used for, when it is a labelled working tree. */
+const labelOf = path => (store.allProjects || []).find(p => p.projectPath === path)?.tree?.alias || '';
 let diffView = null;
 let gitMsgTimer = 0;
 

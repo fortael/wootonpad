@@ -38,17 +38,6 @@
         </div>
         <div class="settings-field">
           <div class="settings-field-info">
-            <span class="settings-label">Worktree</span>
-            <div class="settings-description">Run session in an isolated git worktree</div>
-          </div>
-          <div class="settings-field-control">
-            <input type="text" class="settings-input" v-model="nsWorktreeName"
-              placeholder="name (optional)" style="width:140px" @input="onNsWorktreeInput">
-            <SbSwitch v-model="nsWorktree" />
-          </div>
-        </div>
-        <div class="settings-field">
-          <div class="settings-field-info">
             <span class="settings-label">Chrome</span>
             <div class="settings-description">Enable Chrome browser automation</div>
           </div>
@@ -64,16 +53,6 @@
           <div class="settings-field-control">
             <input type="text" class="settings-input" v-model="nsPreLaunch"
               placeholder="e.g. aws-vault exec profile --">
-          </div>
-        </div>
-        <div class="settings-field settings-field-wide">
-          <div class="settings-field-info">
-            <span class="settings-label">Additional Directories</span>
-            <div class="settings-description">Extra directories to include (comma-separated)</div>
-          </div>
-          <div class="settings-field-control">
-            <input type="text" class="settings-input" v-model="nsAddDirs"
-              placeholder="/path/to/dir1, /path/to/dir2">
           </div>
         </div>
         <div class="new-session-actions">
@@ -119,12 +98,19 @@
             v-for="p in filteredGroupProjects"
             :key="p.projectPath"
             class="sbx-groupdlg__row"
-            :class="{ 'is-picked': groupPicked.has(p.projectPath) }"
+            :class="{ 'is-picked': groupPicked.has(p.projectPath), 'is-tree': p.nested }"
+            :title="p.projectPath"
           >
             <input type="checkbox" :checked="groupPicked.has(p.projectPath)" @change="toggleGroupProject(p.projectPath)">
-            <ProjectAvatar class="sbx-groupdlg__avatar" :project-path="p.projectPath" />
-            <span class="sbx-groupdlg__name">{{ baseName(p.projectPath) }}</span>
-            <span class="sbx-groupdlg__path">{{ shortPath(p.projectPath) }}</span>
+            <!-- A project's other working trees come right under it: each can
+                 be picked in its place. -->
+            <SbIcon v-if="p.nested" name="git-branch" :size="13" tone="muted" />
+            <ProjectAvatar v-else class="sbx-groupdlg__avatar" :project-path="p.projectPath" />
+            <TreeName :project="p" />
+            <span class="sbx-groupdlg__path">
+              <span v-if="p.running" class="sbx-groupdlg__busy">{{ p.running }} running</span>
+              {{ p.nested ? '' : shortPath(p.projectPath) }}
+            </span>
           </label>
           <div v-if="!filteredGroupProjects.length" class="pv-empty">No project matches.</div>
         </div>
@@ -202,16 +188,6 @@
               placeholder="e.g. aws-vault exec profile --">
           </div>
         </div>
-        <div class="settings-field settings-field-wide">
-          <div class="settings-field-info">
-            <span class="settings-label">Additional Directories</span>
-            <div class="settings-description">Extra directories to include (comma-separated)</div>
-          </div>
-          <div class="settings-field-control">
-            <input type="text" class="settings-input" v-model="rsAddDirs"
-              placeholder="/path/to/dir1, /path/to/dir2">
-          </div>
-        </div>
         <div class="new-session-actions">
           <button class="new-session-cancel-btn" @click="closeResumeSession">Cancel</button>
           <button class="btn-green" @click="doResume">Resume</button>
@@ -278,6 +254,8 @@ import SbIcon from './SbIcon.vue';
 import ProjectAvatar from './ProjectAvatar.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import { sessionTitle } from '../session-title.js';
+import { splitTrees } from '../worktrees.js';
+import TreeName from './TreeName.vue';
 
 // The CLI's modes, in the order they escalate — the same set the settings panel
 // offers and the same one session-controls.js will read back out of a
@@ -377,9 +355,19 @@ const baseName = (p) => String(p || '').split('/').filter(Boolean).pop() || p;
 // you have been in lately, and a long alphabetical list buries them.
 const filteredGroupProjects = computed(() => {
   const needle = groupFilter.value.trim().toLowerCase();
-  return [...groupProjects.value]
-    .filter(p => !needle || p.projectPath.toLowerCase().includes(needle))
-    .sort((a, b) => String(b.lastActivity || '').localeCompare(String(a.lastActivity || '')));
+  const hit = p => !needle || `${p.projectPath} ${p.tree?.alias || ''}`.toLowerCase().includes(needle);
+  const { tops, linked } = splitTrees(groupProjects.value);
+  const last = family => family.reduce((at, p) => ((p.lastActivity || '') > at ? p.lastActivity : at), '');
+  return tops
+    .map(top => [top, ...(linked.get(top.projectPath) || []).map(t => ({ ...t, nested: true }))])
+    .sort((a, b) => last(b).localeCompare(last(a)))
+    // A tree that matched keeps its project above it, to say whose it is.
+    .flatMap((family) => {
+      const [top, ...trees] = family;
+      if (hit(top)) return family;
+      const hits = trees.filter(hit);
+      return hits.length ? [top, ...hits] : [];
+    });
 });
 
 const groupNamePlaceholder = computed(() =>
@@ -439,11 +427,8 @@ async function startNewGroup() {
 const newSessionProject = ref(null);
 const nsMode = ref(null);
 const nsDanger = ref(false);
-const nsWorktree = ref(false);
-const nsWorktreeName = ref('');
 const nsChrome = ref(false);
 const nsPreLaunch = ref('');
-const nsAddDirs = ref('');
 let nsEffective = null;
 let nsOnStart = null;
 
@@ -453,18 +438,14 @@ function openNewSession(project, effective, onStart) {
   nsOnStart = onStart;
   nsMode.value = effective.permissionMode || null;
   nsDanger.value = !!effective.dangerouslySkipPermissions;
-  nsWorktree.value = !!effective.worktree;
-  nsWorktreeName.value = effective.worktreeName || '';
   nsChrome.value = !!effective.chrome;
   nsPreLaunch.value = effective.preLaunchCmd || '';
-  nsAddDirs.value = effective.addDirs || '';
 }
 
 function closeNewSession() { newSessionProject.value = null; nsOnStart = null; }
 
 function nsSelectMode(mode) { nsDanger.value = false; nsMode.value = mode; }
 function nsToggleDanger() { nsDanger.value = !nsDanger.value; if (nsDanger.value) nsMode.value = null; }
-function onNsWorktreeInput() { if (nsWorktreeName.value.trim()) nsWorktree.value = true; }
 
 function startNewSession() {
   const options = {};
@@ -473,10 +454,8 @@ function startNewSession() {
   } else if (nsMode.value) {
     options.permissionMode = nsMode.value;
   }
-  if (nsWorktree.value) { options.worktree = true; options.worktreeName = nsWorktreeName.value.trim(); }
   if (nsChrome.value) options.chrome = true;
   if (nsPreLaunch.value.trim()) options.preLaunchCmd = nsPreLaunch.value.trim();
-  options.addDirs = nsAddDirs.value.trim();
   if (nsEffective?.mcpEmulation === false) options.mcpEmulation = false;
   // This dialog assembles its options from its own fields rather than from
   // resolveDefaultSessionOptions, so anything settings-driven has to be
@@ -493,7 +472,6 @@ const rsMode = ref(null);
 const rsDanger = ref(false);
 const rsChrome = ref(false);
 const rsPreLaunch = ref('');
-const rsAddDirs = ref('');
 let rsEffective = null;
 let rsOnResume = null;
 
@@ -510,7 +488,6 @@ function openResumeSession(session, effective, onResume) {
   rsDanger.value = !!effective.dangerouslySkipPermissions;
   rsChrome.value = !!effective.chrome;
   rsPreLaunch.value = effective.preLaunchCmd || '';
-  rsAddDirs.value = effective.addDirs || '';
 }
 
 function closeResumeSession() { resumeSession.value = null; rsOnResume = null; }
@@ -527,7 +504,6 @@ function doResume() {
   }
   if (rsChrome.value) options.chrome = true;
   if (rsPreLaunch.value.trim()) options.preLaunchCmd = rsPreLaunch.value.trim();
-  options.addDirs = rsAddDirs.value.trim();
   if (rsEffective?.mcpEmulation === false) options.mcpEmulation = false;
   const cb = rsOnResume;
   closeResumeSession();

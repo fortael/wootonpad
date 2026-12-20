@@ -11,17 +11,12 @@ async function resolveDefaultSessionOptions(project) {
   } else if (effective.permissionMode) {
     options.permissionMode = effective.permissionMode;
   }
-  if (effective.worktree) {
-    options.worktree = true;
-    if (effective.worktreeName) options.worktreeName = effective.worktreeName;
-  }
   // Only meaningful to an SDK session; a terminal one takes its model from the
   // CLI's own flags. Passed regardless — main.js ignores what it cannot use.
   if (effective.model) options.model = effective.model;
   if (effective.effort) options.effort = effective.effort;
   if (effective.chrome) options.chrome = true;
   if (effective.preLaunchCmd) options.preLaunchCmd = effective.preLaunchCmd;
-  if (effective.addDirs) options.addDirs = effective.addDirs;
   if (effective.mcpEmulation === false) options.mcpEmulation = false;
   // Which transport starts the session. main.js reads this and reports back
   // which one it actually used; the renderer picks the view from that.
@@ -105,9 +100,6 @@ async function showResumeSessionDialog(session) {
   const effective = await window.api.getEffectiveSettings(session.projectPath);
   window.vueDialogs?.openResumeSession(session, effective, async (answers) => {
     const options = await resolveDefaultSessionOptions({ projectPath: session.projectPath });
-    // Resuming never makes a worktree: the session already lives somewhere.
-    delete options.worktree;
-    delete options.worktreeName;
     // The dialog's answer replaces the default for everything it asked about,
     // including "off" — which is why these go before the merge rather than
     // being conditionally assigned after it.

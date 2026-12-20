@@ -11,8 +11,7 @@
 
 /* ─── Session header ────────────────────────────────────────────── */
 
-/* Two lines of identity (name + project, then the model's title) in a box
-   that does not change height when the second line is missing — the side
+/* Two lines of identity (name + project, then the opening line) in a box that does not change height when some are missing — the side
    panel and the SDK view are positioned against this number, and a header
    that grew with its content would move them under it.
 
@@ -21,6 +20,13 @@
    are still one line. */
 :root {
   --sbx-sesshead-h: 56px;
+}
+
+/* A third line, the working tree, gets room of its own rather than the padding
+   of the other two. Set by SessionHeaderApp for a session in such a project,
+   whether or not its second line is there yet, so it holds still. */
+:root.has-tree-line {
+  --sbx-sesshead-h: 76px;
 }
 
 .sbx-sesshead {
@@ -143,6 +149,22 @@
   text-overflow: ellipsis;
   min-width: 0;
 }
+
+/* The third line — see .has-tree-line. */
+.sbx-sesshead__tree {
+  margin-top: 3px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--text-2xs);
+  line-height: var(--leading-tight);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+.sbx-sesshead__tree > span + span::before { content: '·'; margin-right: var(--space-2); color: var(--text-disabled); }
+.sbx-sesshead__treename { color: var(--text-secondary); font-weight: var(--weight-medium); }
+.sbx-sesshead__treelabel { min-width: 0; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; }
 
 /* ─── Right-hand control cluster ────────────────────────────────── */
 
@@ -300,6 +322,15 @@
   z-index: 4;
   background: var(--surface-panel);
   font-family: var(--font-ui);
+}
+
+/* A transcript to read, under a bar of its own — TranscriptView.vue. In the flow
+   rather than laid over the terminal, and with no composer to leave room for. */
+.sbx-sdk.sbx-sdk--reading {
+  --sbx-composer-h: 0px;
+  position: relative;
+  inset: auto;
+  flex: 1;
 }
 
 /* The board split hides the session header, so there is nothing to clear. */
@@ -2517,7 +2548,6 @@
 .sbx-agentview__iconbtn:hover { background: var(--surface-card-hover); color: var(--text-primary); }
 .sbx-agentview__iconbtn.is-busy svg { animation: acct-spin 0.8s linear infinite; }
 
-.sbx-agentview__chat { flex: 1; min-height: 0; }
 
 /* ── Running background tasks, on a row and on a card ─────────────────── */
 .session-agents,

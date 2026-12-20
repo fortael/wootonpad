@@ -9,7 +9,7 @@ const ICONS = [
   'chevron-down', 'sun', 'moon', 'settings', 'panel-left-open', 'panel-left-close',
   // Section tabs
   'sparkles', 'square-kanban', 'book-open', 'brain', 'chart-no-axes-column',
-  'folder', 'users', 'notebook-pen',
+  'folder', 'folder-tree', 'users', 'notebook-pen',
   // Command bar / filters
   'search', 'plus', 'list', 'layout-grid', 'star', 'archive', 'calendar-days',
   'refresh-cw', 'folder-plus', 'circle-dot',
@@ -19,7 +19,7 @@ const ICONS = [
   'git-branch', 'x', 'maximize-2', 'circle', 'square', 'folder-open', 'terminal',
   'square-arrow-out-up-right', 'ellipsis',
   // Session side panel — rail toggles (changes / TODOs / tasks / containers / shell)
-  'panel-right-open', 'panel-right-close', 'file-diff', 'bot',
+  'panel-right-open', 'panel-right-close', 'file-diff', 'bot', 'eye', 'eye-off',
   // Accounts view
   'copy', 'check', 'key-round', 'file-json', 'triangle-alert', 'circle-check',
   // Accounts view — MCP servers, plugins and the account notepad

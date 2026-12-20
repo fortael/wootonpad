@@ -74,13 +74,7 @@
       </div>
     </Teleport>
 
-    <!-- The chat's own body class, so the messages look exactly as they do in
-         a session — one renderer, one stylesheet, see message-render.js. -->
-    <div class="sbx-sdk sbx-agentview__chat">
-      <div ref="bodyRef" class="sbx-sdk__body"></div>
-      <div v-if="loading" class="sbx-sdk__loading">Loading transcript…</div>
-      <div v-else-if="error" class="sbx-sdk__loading">{{ error }}</div>
-    </div>
+    <TranscriptView ref="viewRef" :note="loading ? 'Loading transcript…' : error" />
   </div>
 </template>
 
@@ -88,7 +82,7 @@
 import { ref, computed, onBeforeUnmount, nextTick } from 'vue';
 import { store } from '../store.js';
 import SbIcon from './SbIcon.vue';
-import { mergeLocalCommandEntries, renderJsonlEntry } from '../message-render.js';
+import TranscriptView from './TranscriptView.vue';
 
 const REFRESH_MS = 6000;
 
@@ -97,7 +91,7 @@ const parentSessionId = ref('');
 const filePath = ref('');
 const loading = ref(false);
 const error = ref('');
-const bodyRef = ref(null);
+const viewRef = ref(null);
 const menuOpen = ref(false);
 const menuPos = ref({});
 const triggerRef = ref(null);
@@ -109,34 +103,6 @@ let timer = null;
 const parentRunning = computed(() => store.sessionBusyState.get(parentSessionId.value)
   || store.activePtyIds.has(parentSessionId.value)
   || store.sdkSessionIds.has(parentSessionId.value));
-
-// Same fold-and-timestamp options the session chat renders history with, so a
-// tool call in an agent's transcript reads the way it does in its parent's.
-function paint(entries) {
-  const body = bodyRef.value;
-  if (!body) return;
-  const merged = mergeLocalCommandEntries(entries || []);
-  const results = new Map();
-  const toolTimes = new Map();
-  for (const entry of merged) {
-    const blocks = entry.message?.content || entry.content;
-    if (!Array.isArray(blocks)) continue;
-    for (const block of blocks) {
-      if (block.type === 'tool_result' && block.tool_use_id) {
-        results.set(block.tool_use_id, block.content || block.output || '');
-        if (entry.timestamp) toolTimes.set(block.tool_use_id, entry.timestamp);
-      }
-    }
-  }
-  const frag = document.createDocumentFragment();
-  const opts = { foldTools: true, timestamps: true, toolTimes };
-  for (const entry of merged) {
-    const el = renderJsonlEntry(entry, results, opts);
-    if (el) frag.appendChild(el);
-  }
-  body.replaceChildren(frag);
-  body.scrollTop = body.scrollHeight;
-}
 
 async function fetchEntries({ silent = false } = {}) {
   const id = parentSessionId.value;
@@ -158,7 +124,7 @@ async function fetchEntries({ silent = false } = {}) {
     if (silent && entries.length === entryCount) return;
     entryCount = entries.length;
     await nextTick();
-    paint(entries);
+    await viewRef.value?.show(entries);
   } finally {
     if (!silent) loading.value = false;
   }
@@ -180,7 +146,7 @@ async function open(sessionId, agentRow) {
   error.value = '';
   menuOpen.value = false;
   await nextTick();
-  if (bodyRef.value) bodyRef.value.replaceChildren();
+  viewRef.value?.clear();
   await fetchEntries();
   startPolling();
 }

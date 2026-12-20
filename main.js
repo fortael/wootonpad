@@ -53,6 +53,7 @@ const { createGitRefresh, parseNumstat, TICK_MS: GIT_TICK_MS } = require('./git-
 const externalEditors = require('./external-editors');
 const { createEditorLauncher } = require('./editor-launcher');
 const sessionHandover = require('./session-handover');
+const { createWorktrees } = require('./worktrees');
 const chatAgent = require('./chat-agent');
 const { toolPolicy, sdkToolRules } = require('./tool-policy');
 const projectFiles = require('./project-files');
@@ -878,6 +879,15 @@ ipcMain.on('sdk-dialog-response', (_event, requestId, decision) => {
   settlePermission(requestId, decision);
 });
 
+// Names are the session's own business: an agent saying what it works on should
+// not have to stop and ask, unless Settings say it must.
+function namingTools() {
+  const policy = managerToolPolicy();
+  return ['rename_session', 'set_worktree_alias', 'list_worktrees']
+    .filter(name => policy[name] === 'auto')
+    .map(name => `mcp__wooton__${name}`);
+}
+
 function startSdkSessionFor(sessionId, projectPath, isNew, sessionOptions) {
   const account = accountToRun(sessionId, projectPath, {
     isNew, forkFrom: sessionOptions?.forkFrom, accountId: sessionOptions?.accountId,
@@ -899,12 +909,7 @@ function startSdkSessionFor(sessionId, projectPath, isNew, sessionOptions) {
     additionalDirectories: sessionOptions?.additionalDirectories || undefined,
     mcpServers: sessionOptions?.mcpServers || undefined,
     systemPrompt: sessionOptions?.systemPrompt || undefined,
-    // A title is the session's own business: an agent naming its work should
-    // not have to stop and ask, unless Settings say it must.
-    allowedTools: [
-      ...(sessionOptions?.allowedTools || []),
-      ...(managerToolPolicy().rename_session === 'auto' ? ['mcp__wooton__rename_session'] : []),
-    ],
+    allowedTools: [...(sessionOptions?.allowedTools || []), ...namingTools()],
     disallowedTools: sessionOptions?.disallowedTools || undefined,
     settings: sessionOptions?.settings || undefined,
     preToolUse: sessionOptions?.preToolUse || undefined,
@@ -947,7 +952,7 @@ function startSdkSessionFor(sessionId, projectPath, isNew, sessionOptions) {
       }
     },
 
-    onSessionId: (oldId, newId, { cleared = false } = {}) => {
+    onSessionId: (oldId, newId, { cleared = false, name = '' } = {}) => {
       startedAs.set(newId, account.id);
       inheritStartedBy(oldId, newId);
       sessionStatus.rekey(oldId, newId);
@@ -961,8 +966,9 @@ function startSdkSessionFor(sessionId, projectPath, isNew, sessionOptions) {
       // `/clear`: the old conversation is finished, so it goes where finished
       // ones go, and the same process carries on as a new session.
       if (cleared) setArchived(oldId, 1);
+      if (name) renameSession(newId, name);
       if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('session-forked', oldId, newId, { cleared });
+        mainWindow.webContents.send('session-forked', oldId, newId, { cleared, name });
       }
     },
 
@@ -1267,7 +1273,27 @@ function cacheAccount(account) {
   };
 }
 
+const worktrees = createWorktrees({ fs, hostPath });
+
+/** tree → its repository's main tree, for trees that have been removed since. */
+let worktreeParents = getSetting('worktreeParents') || {};
+
+function rememberWorktree(tree, main) {
+  worktreeParents = { ...worktreeParents, [tree]: main };
+  setSetting('worktreeParents', worktreeParents);
+}
+
+/** What is being worked on in a tree, as its name in the lists. */
+function setWorktreeAlias(folder, alias) {
+  const result = worktrees.setAlias(folder, alias);
+  if (result.ok) notifyRendererProjectsChanged();
+  return result;
+}
+
+ipcMain.handle('set-worktree-alias', (_event, folder, alias) => setWorktreeAlias(folder, alias));
+
 sessionCache.init({
+  trees: { worktrees, parents: () => worktreeParents, remember: rememberWorktree },
   getAccounts: () => accountsSelectedFirst().map(cacheAccount),
   activeSessions,
   getMainWindow: () => mainWindow,
@@ -1456,6 +1482,24 @@ ipcMain.handle('remove-project', (_event, projectPath) => {
   }
 });
 
+// --- IPC: set-project-hidden ---
+// A working tree out of the sessions list, or back in it. Nothing is forgotten,
+// unlike remove-project: the Projects tab goes on listing it, dimmed.
+ipcMain.handle('set-project-hidden', (_event, projectPath, hide) => {
+  const global = getSetting('global') || {};
+  const others = (global.hiddenProjects || []).filter(p => p !== projectPath);
+  setSetting('global', { ...global, hiddenProjects: hide ? [...others, projectPath] : others });
+  if (!hide) {
+    // One removed outright before has no sessions in the cache any more.
+    const folder = encodeProjectPath(projectPath);
+    for (const account of getAccounts()) {
+      if (fs.existsSync(path.join(getProjectsDir(account), folder))) refreshFolder(folder, account.id);
+    }
+  }
+  notifyRendererProjectsChanged();
+  return { ok: true };
+});
+
 // --- IPC: get-project-info (git branch/diff + docker compose, cached per TTL) ---
 //
 // The intervals themselves, and the rules for which project gets which, are in
@@ -1538,15 +1582,17 @@ function fetchProjectInfo(projectPath, plan = { git: true, docker: true }, previ
     });
   });
   const skip = Promise.resolve(null);
-  const data = { branch: null, added: null, deleted: null, containers: null };
+  const data = { branch: null, added: null, deleted: null, untracked: null, containers: null };
   return Promise.all([
     plan.git ? run(['git', 'rev-parse', '--abbrev-ref', 'HEAD'], { timeout: 5000 }) : skip,
     plan.git ? run(['git', 'diff', '--shortstat', 'HEAD'], { timeout: 5000 }) : skip,
+    // New files are in no diff, and a tree with nothing else is not a clean one.
+    plan.git ? run(['git', ...gitStaging.untrackedArgv()], { timeout: 5000 }) : skip,
     plan.docker ? run(['docker', 'compose', 'ps', '--format', 'json'], {
       timeout: 8000,
       env: DOCKER_ENV,
     }) : skip,
-  ]).then(([branch, stat, dockerOut]) => {
+  ]).then(([branch, stat, others, dockerOut]) => {
     if (plan.git) {
       if (branch) data.branch = branch;
       if (stat) {
@@ -1555,12 +1601,14 @@ function fetchProjectInfo(projectPath, plan = { git: true, docker: true }, previ
         if (addM) data.added = parseInt(addM[1]);
         if (delM) data.deleted = parseInt(delM[1]);
       }
+      if (others !== null) data.untracked = others ? others.split('\n').length : 0;
     } else {
       // A half that was not run keeps what it last said, rather than blanking
       // the row it is drawn in.
       data.branch = previous?.branch ?? null;
       data.added = previous?.added ?? null;
       data.deleted = previous?.deleted ?? null;
+      data.untracked = previous?.untracked ?? null;
     }
     if (plan.docker) {
       if (dockerOut) data.containers = parseComposePs(dockerOut);
@@ -1732,10 +1780,11 @@ async function refreshProjectGit(projectPath) {
     );
     execFile(file, argv, options, (err, stdout) => resolve(err ? null : stdout.trim()));
   });
-  const [numstat, branch, ahead] = await Promise.all([
+  const [numstat, branch, ahead, others] = await Promise.all([
     git('diff', '--numstat', 'HEAD'),
     git('rev-parse', '--abbrev-ref', 'HEAD'),
     git('log', '--format=%h\x1f%s\x1f%an\x1f%ar', '@{u}..HEAD'),
+    git(...gitStaging.untrackedArgv()),
   ]);
   if (numstat === null) return;
 
@@ -1748,7 +1797,9 @@ async function refreshProjectGit(projectPath) {
       return { hash, message, author, date };
     });
   }
-  const gist = d => JSON.stringify([d.branch, d.changedFiles, (d.unpushedCommits || []).map(c => c.hash)]);
+  const untracked = others === null ? null : others.split('\n').filter(Boolean);
+  if (untracked) next.untrackedFiles = untracked.slice(0, 200);
+  const gist = d => JSON.stringify([d.branch, d.changedFiles, d.untrackedFiles, (d.unpushedCommits || []).map(c => c.hash)]);
   if (gist(before) === gist(next)) return;
   setProjectGitCache(projectPath, next);
 
@@ -1758,6 +1809,7 @@ async function refreshProjectGit(projectPath) {
   const data = {
     ...(info?.data || {}),
     branch: next.branch, added: next.totalAdded || null, deleted: next.totalDeleted || null,
+    ...(untracked ? { untracked: untracked.length } : {}),
     gitFetchedAt: Date.now(),
   };
   setSetting(infoKey, { data, fetchedAt: info?.fetchedAt || null });
@@ -1767,6 +1819,7 @@ async function refreshProjectGit(projectPath) {
   mainWindow.webContents.send('project-git-changed', projectPath, {
     branch: next.branch,
     changedFiles: next.changedFiles,
+    untrackedFiles: next.untrackedFiles || [],
     totalAdded: next.totalAdded,
     totalDeleted: next.totalDeleted,
     unpushedCommits: next.unpushedCommits || [],
@@ -1823,7 +1876,7 @@ ipcMain.handle('get-project-detail', (_event, projectPath) => {
     });
     return execFileSync(file, args, options).trim();
   };
-  const detail = { branch: null, upstream: null, remoteUrl: null, tags: [], worktreePaths: [], commits: [], unpushedCommits: [], changedFiles: [], untrackedFiles: [], totalAdded: 0, totalDeleted: 0, containers: [], readmePath: null };
+  const detail = { branch: null, upstream: null, remoteUrl: null, tags: [], commits: [], unpushedCommits: [], changedFiles: [], untrackedFiles: [], totalAdded: 0, totalDeleted: 0, containers: [], readmePath: null };
   for (const name of ['README.md', 'readme.md', 'Readme.md', 'README.rst', 'README']) {
     const fp = projectJoin(projectPath, name);
     if (fs.existsSync(hostPath(fp))) { detail.readmePath = fp; break; }
@@ -1889,14 +1942,6 @@ ipcMain.handle('get-project-detail', (_event, projectPath) => {
       const tagsRaw = sh(['git', 'tag', '--sort=-version:refname'], { timeout: 3000 });
       detail.tags = tagsRaw ? tagsRaw.split('\n').filter(Boolean).slice(0, 20) : [];
     } catch { detail.tags = []; }
-    try {
-      const wtRaw = sh(['git', 'worktree', 'list', '--porcelain'], { timeout: 3000 });
-      // Each worktree block is separated by blank line; first entry is the main worktree
-      detail.worktreePaths = wtRaw.split('\n\n').slice(1).map(block => {
-        const match = block.match(/^worktree (.+)/m);
-        return match ? match[1].trim() : null;
-      }).filter(Boolean);
-    } catch { detail.worktreePaths = []; }
     // What a commit from here will deliberately leave behind. The list below
     // is `git diff HEAD` — tracked changes — and a commit stages exactly that,
     // so untracked files are not in either. Counted rather than silently
@@ -2390,34 +2435,76 @@ ipcMain.handle('board-summarize-sessions', async (_event, sessions, options) => 
   } catch (e) { return { ok: false, error: e.message, cancelled: !!e.cancelled }; }
 });
 
-ipcMain.handle('delete-worktree', (_event, projectPath, worktreePath) => {
-  const { setProjectGitCache } = require('./db');
-  let branch = null;
-  // `-C <worktree>` is kept, but the whole call is routed through the project so
-  // a WSL-backed worktree path stays POSIX and is resolved by the distribution.
+const gitError = e => String(e.stderr || e.message || e).trim().split('\n').slice(-3).join(' ');
+
+/** A branch's own words for where its tree goes: `<project>-<branch>`, beside the main tree. */
+function worktreePathFor(main, branch) {
+  const up = isPosixAbsolutePath(main) ? path.posix.dirname(main) : path.dirname(main);
+  return projectJoin(up, `${projectName(main)}-${branch.replace(/[^\w.-]+/g, '-')}`);
+}
+
+/**
+ * A new working tree with `branch` checked out: the branch as it is when there
+ * is one, here or on the remote, else a new one from `base`.
+ */
+function createWorktree(folder, { branch, path: target, base } = {}) {
+  const source = canonicalProjectPath(String(folder || '').trim());
+  const main = worktrees.treesOf(source)[0]?.path;
+  if (!main) return { ok: false, error: `Not a git repository: ${folder}` };
+  const name = String(branch || '').trim();
+  const git = argv => projectGit(main, argv, { timeout: 60000 });
+  const has = (ref) => { try { git(['show-ref', '--verify', '--quiet', ref]); return true; } catch { return false; } };
+  try { git(['check-ref-format', `refs/heads/${name}`]); } catch { return { ok: false, error: `Not a branch name: ${branch}` }; }
+  const dir = target ? canonicalProjectPath(String(target).trim()) : worktreePathFor(main, name);
+  if (!path.isAbsolute(dir) && !isPosixAbsolutePath(dir)) return { ok: false, error: `Not an absolute path: ${target}` };
+  if (String(base || '').startsWith('-')) return { ok: false, error: `Not a starting point: ${base}` };
   try {
-    branch = projectGit(projectPath, ['-C', worktreePath, 'rev-parse', '--abbrev-ref', 'HEAD'], {
-      timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-  } catch {}
-  // Remove the worktree — idempotent: ignore "not a working tree" error
-  try {
-    projectGit(projectPath, ['worktree', 'remove', worktreePath, '--force']);
-  } catch (e) {
-    if (!e.message.includes('is not a working tree') && !e.message.includes('not a git')) {
-      return { ok: false, error: e.message };
+    if (has(`refs/heads/${name}`)) git(['worktree', 'add', dir, name]);
+    else if (!base && has(`refs/remotes/origin/${name}`)) git(['worktree', 'add', '--track', '-b', name, dir, `origin/${name}`]);
+    else {
+      // From the tree that was asked about, whose branch may not be the main one's.
+      const from = base || projectGit(source, ['rev-parse', 'HEAD']).trim();
+      git(['worktree', 'add', '-b', name, dir, from]);
     }
+  } catch (e) {
+    return { ok: false, error: gitError(e) };
   }
-  // Prune stale worktree refs
-  try { projectGit(projectPath, ['worktree', 'prune'], { timeout: 5000 }); } catch {}
-  // Delete the branch
-  if (branch && branch !== 'HEAD' && branch !== 'main' && branch !== 'master') {
-    try { projectGit(projectPath, ['branch', '-D', branch], { timeout: 5000 }); } catch {}
+  worktrees.forget();
+  notifyRendererProjectsChanged();
+  return { ok: true, path: dir, branch: name };
+}
+
+ipcMain.handle('create-worktree', (_event, folder, options) => createWorktree(folder, options));
+
+/**
+ * Remove a linked working tree. Git refuses one with uncommitted work unless
+ * `force`; the branch stays unless `deleteBranch`.
+ */
+function removeWorktree(folder, { force = false, deleteBranch = false } = {}) {
+  const dir = canonicalProjectPath(String(folder || '').trim());
+  const tree = worktrees.treeAt(dir);
+  if (!tree) return { ok: false, error: `Not a git working tree: ${folder}` };
+  if (!tree.linked) return { ok: false, error: 'That is the main working tree, the repository itself' };
+  if (managerSessions().some(s => s.running && s.projectPath === dir)) {
+    return { ok: false, error: 'A session is running in that tree — stop it first' };
   }
-  // Clear project git cache for the worktree path so stale data doesn't show
-  try { setProjectGitCache(worktreePath, { branch: null, upstream: null, remoteUrl: null, tags: [], commits: [], unpushedCommits: [], changedFiles: [], totalAdded: 0, totalDeleted: 0, containers: [] }); } catch {}
+  try {
+    projectGit(tree.main, ['worktree', 'remove', ...(force ? ['--force'] : []), dir], { timeout: 60000 });
+  } catch (e) {
+    return { ok: false, error: gitError(e) };
+  }
+  let branch = null;
+  if (deleteBranch && tree.branch && !['main', 'master'].includes(tree.branch)) {
+    try { projectGit(tree.main, ['branch', '-D', tree.branch]); branch = tree.branch; } catch { /* kept */ }
+  }
+  // The tree's own numbers, so stale ones do not show.
+  try { setProjectGitCache(dir, { branch: null, upstream: null, remoteUrl: null, tags: [], commits: [], unpushedCommits: [], changedFiles: [], totalAdded: 0, totalDeleted: 0, containers: [] }); } catch {}
+  worktrees.forget();
+  notifyRendererProjectsChanged();
   return { ok: true, branch };
-});
+}
+
+ipcMain.handle('delete-worktree', (_event, _projectPath, folder) => removeWorktree(folder, { force: true, deleteBranch: true }));
 
 ipcMain.handle('get-git-user-info', (_event, projectPath) => {
   try {
@@ -2875,6 +2962,9 @@ function effectiveSettingsFor(projectPath) {
     if (global[key] !== undefined && global[key] !== null) effective[key] = global[key];
     if (project[key] !== undefined && project[key] !== null) effective[key] = project[key];
   }
+  // The SDK starts the CLI on this side; one that lives in a WSL distribution
+  // is only reached through its shell.
+  if (projectPath && accountWslDistro(accountOfPath(projectPath))) effective.sessionMode = 'pty';
   return effective;
 }
 
@@ -3074,6 +3164,8 @@ wootonMcp.configure({
         unpushedCount: p.unpushedCount || 0,
         changedCount: p.changedCount || 0,
         isGroup: false,
+        worktreeOf: p.worktreeOf || null,
+        alias: p.tree?.alias || '',
       }));
   },
 
@@ -3233,6 +3325,27 @@ wootonMcp.configure({
 
   callerSession,
   moveSessionToGroup,
+
+  /** The folder a session works in, when it is one folder. */
+  sessionFolder: (sessionId) => {
+    const paths = sessionProjectPaths(sessionId);
+    return paths.length === 1 ? paths[0] : null;
+  },
+
+  setWorktreeAlias,
+  createWorktree,
+  removeWorktree,
+
+  /** The trees of a project's repository, each with what runs in it. */
+  listWorktrees: (folder) => {
+    const tree = worktrees.treeAt(canonicalProjectPath(String(folder || '').trim()));
+    if (!tree) return { ok: false, error: `Not a git working tree: ${folder}` };
+    const live = managerSessions().filter(s => s.running);
+    return {
+      ok: true,
+      trees: worktrees.treesOf(tree.path).map(t => ({ ...t, sessions: live.filter(s => s.projectPath === t.path) })),
+    };
+  },
 
   renameSession: (sessionId, name) => {
     if (!getCachedFolder(sessionId) && !liveSessionIds().has(sessionId)) {
@@ -4309,12 +4422,13 @@ ipcMain.handle('set-active-account-id', (_event, accountId) => {
 // active one (null).
 
 // The key a message is filed under: the assistant's folder is Buddy, a group
-// folder is its group, a CLI worktree is the project it was made from.
+// folder is its group, a worktree is the project it was made from.
 function usageKeyContext(account) {
   const chat = path.join(account.configDir, 'wooton-chat');
   return {
     chatDirs: [chat, canonicalProjectPath(chat)],
     groupsRoot: canonicalProjectPath(sessionGroups.groupsRoot(account.configDir)),
+    worktreeParents,
   };
 }
 
@@ -5049,23 +5163,21 @@ const SETTING_DEFAULTS = {
   model: null,
   effort: null,
   dangerouslySkipPermissions: false,
-  worktree: false,
-  worktreeName: '',
   chrome: false,
   preLaunchCmd: '',
-  addDirs: '',
   visibleSessionCount: 5,
   sidebarWidth: 340,
   terminalTheme: 'wootonpadDark',
+  // The CLI taking this app for its IDE. Terminal sessions only.
   mcpEmulation: false,
   shellProfile: 'auto',
   showAvatars: true,
   commitMessagePrompt: '',
-  // 'pty'  — spawn the CLI in a terminal, the way this app always has.
-  // 'sdk'  — drive the same CLI through the Agent SDK and render the
-  //          conversation as structured messages. Same account, same
-  //          transcript on disk; different transport and different view.
-  sessionMode: 'pty',
+  // 'sdk'  — drive the CLI through the Agent SDK and render the conversation
+  //          as structured messages: the chat.
+  // 'pty'  — spawn the same CLI in a terminal. Same account, same transcript
+  //          on disk; different transport and different view.
+  sessionMode: 'sdk',
   // Stills the board's card flight. The OS-level prefers-reduced-motion is
   // honoured on its own; this is for people whose system says nothing but who
   // still want the movement gone.
@@ -5100,20 +5212,7 @@ ipcMain.handle('get-shell-profiles', () => {
   return getShellProfiles();
 });
 
-ipcMain.handle('get-effective-settings', (_event, projectPath) => {
-  const global = getSetting('global') || {};
-  const project = projectPath ? (getSetting('project:' + projectPath) || {}) : {};
-  const effective = { ...SETTING_DEFAULTS };
-  for (const key of Object.keys(SETTING_DEFAULTS)) {
-    if (global[key] !== undefined && global[key] !== null) {
-      effective[key] = global[key];
-    }
-    if (project[key] !== undefined && project[key] !== null) {
-      effective[key] = project[key];
-    }
-  }
-  return effective;
-});
+ipcMain.handle('get-effective-settings', (_event, projectPath) => effectiveSettingsFor(projectPath));
 
 // --- IPC: get-active-sessions ---
 ipcMain.handle('get-active-sessions', () => {
@@ -5747,33 +5846,8 @@ ipcMain.handle('open-terminal', async (_event, sessionId, projectPath, isNew, se
         } else if (sessionOptions.permissionMode) {
           claudeCmd += ` --permission-mode "${sessionOptions.permissionMode}"`;
         }
-        if (sessionOptions.worktree) {
-          // Ensure .claude/worktrees/ is in .gitignore so worktree dirs aren't tracked
-          try {
-            const gitignorePath = hostPath(projectJoin(projectPath, '.gitignore'));
-            const entry = '.claude/worktrees/';
-            let content = '';
-            try { content = fs.readFileSync(gitignorePath, 'utf8'); } catch {}
-            const lines = content.split('\n').map(l => l.trim());
-            const alreadyCovered = lines.some(l => l === entry || l === '.claude/' || l === '.claude');
-            if (!alreadyCovered) {
-              const addition = (content.length && !content.endsWith('\n') ? '\n' : '') + entry + '\n';
-              fs.appendFileSync(gitignorePath, addition, 'utf8');
-            }
-          } catch {}
-          claudeCmd += ' --worktree';
-          if (sessionOptions.worktreeName) {
-            claudeCmd += ` "${sessionOptions.worktreeName}"`;
-          }
-        }
         if (sessionOptions.chrome) {
           claudeCmd += ' --chrome';
-        }
-        if (sessionOptions.addDirs) {
-          const dirs = sessionOptions.addDirs.split(',').map(d => d.trim()).filter(Boolean);
-          for (const dir of dirs) {
-            claudeCmd += ` --add-dir "${dir}"`;
-          }
         }
       }
 

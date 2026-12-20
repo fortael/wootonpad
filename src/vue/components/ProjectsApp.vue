@@ -44,9 +44,8 @@
         <div v-if="liveProjects.length === 0" class="projects-empty-hint">
           {{ searchQuery ? 'No matching projects.' : 'No projects yet. Click Add to select a folder.' }}
         </div>
+        <template v-for="project in liveProjects" :key="project.projectPath">
         <div
-          v-for="project in liveProjects"
-          :key="project.projectPath"
           class="session-item project-item"
           :class="{ active: project.projectPath === activeProjectPath, syncing: loadingPaths.has(project.projectPath) }"
           @click="openProject(project)"
@@ -64,8 +63,7 @@
               <div v-if="projectInfo[project.projectPath]?.branch" class="session-meta project-branch-meta">
                 <span class="project-env-branch-icon">⎇</span>
                 {{ projectInfo[project.projectPath].branch }}
-                <span v-if="projectInfo[project.projectPath].added" class="project-env-added">+{{ projectInfo[project.projectPath].added }}</span>
-                <span v-if="projectInfo[project.projectPath].deleted" class="project-env-deleted">−{{ projectInfo[project.projectPath].deleted }}</span>
+                <ChangeCounts :info="projectInfo[project.projectPath]" />
               </div>
               <div v-if="showContainers && projectInfo[project.projectPath]?.containers?.length" class="project-card-env">
                 <div class="project-env-containers-box">
@@ -119,6 +117,51 @@
             </div>
           </div>
         </div>
+        <!-- Its other working trees, one line each: they are the same project
+             on another branch, and this is the way straight to one. -->
+        <div
+          v-for="tree in treesOf(project)"
+          :key="tree.projectPath"
+          class="project-tree"
+          :class="{ active: tree.projectPath === activeProjectPath, 'is-hidden': tree.hidden }"
+          :title="tree.projectPath"
+          @click="openProject(tree)"
+        >
+          <SbIcon name="git-branch" :size="12" tone="muted" />
+          <TreeName :ref="el => holdName(tree, el)" :project="tree" />
+          <span class="project-tree__spacer"></span>
+          <ChangeCounts v-if="!tree.hidden" :info="projectInfo[tree.projectPath]" say-clean />
+          <button
+            type="button"
+            class="project-tree__new"
+            :class="{ 'is-shown': tree.hidden }"
+            :data-tooltip="tree.hidden ? 'Hidden from sessions — bring it back' : 'Hide from sessions'"
+            :aria-label="tree.hidden ? 'Bring this tree back' : 'Hide this tree from sessions'"
+            @click.stop="callbacks.setTreeHidden?.(tree.projectPath, !tree.hidden)"
+          >
+            <SbIcon :name="tree.hidden ? 'eye-off' : 'eye'" :size="12" tone="muted" />
+          </button>
+          <span v-if="tree.sessions.length" class="project-tree__count" :title="`${tree.sessions.length} sessions`">{{ tree.sessions.length }}</span>
+          <button
+            type="button"
+            class="project-tree__new"
+            data-tooltip="Label what is worked on here"
+            aria-label="Label this tree"
+            @click.stop="treeNames.get(tree.projectPath)?.edit()"
+          >
+            <SbIcon name="pencil" :size="12" tone="muted" />
+          </button>
+          <button
+            type="button"
+            class="project-tree__new"
+            data-tooltip="New session"
+            aria-label="New session"
+            @click.stop="callbacks.newSession?.(tree, $event.currentTarget)"
+          >
+            <SbIcon name="plus" :size="12" tone="muted" />
+          </button>
+        </div>
+        </template>
       </div>
       </div>
       </div>
@@ -203,6 +246,9 @@ import ProjectAvatar from './ProjectAvatar.vue';
 import FilterTabs from './FilterTabs.vue';
 import SbIcon from './SbIcon.vue';
 import { matchProjectPaths } from '../project-search.js';
+import { splitTrees } from '../worktrees.js';
+import TreeName from './TreeName.vue';
+import ChangeCounts from './ChangeCounts.vue';
 
 const props = defineProps({
   callbacks: { type: Object, required: true },
@@ -227,6 +273,9 @@ const SORT_TABS = [
 ];
 
 let queueGen = 0;
+/** path → when its numbers were last asked for. */
+const askedAt = new Map();
+const ASK_AGAIN_MS = 60 * 1000;
 
 // Batch reactive updates into one rAF flush to avoid per-project re-renders
 let pendingInfoUpdates = {};
@@ -244,15 +293,33 @@ function scheduleInfoFlush() {
   });
 }
 
-const WORKTREE_RE = /\/\.claude\/worktrees\/[^/]+\/?$/;
+/** Projects, and the trees git has for each — see worktrees.js. */
+const split = computed(() => splitTrees(projects.value));
 
-const filteredProjects = computed(() => {
+const matchedPaths = computed(() => {
   const q = searchQuery.value.trim();
-  const base = projects.value.filter(p => !WORKTREE_RE.test(p.projectPath));
   // Name or folder, decided by the same matcher the sessions list and the
   // board use — one rule for "this project matches", wherever it is asked.
-  const matched = q ? matchProjectPaths(base, q) : null;
-  let list = matched ? base.filter(p => matched.has(p.projectPath)) : [...base];
+  return q ? matchProjectPaths(projects.value, q) : null;
+});
+
+/** path → the row's TreeName, whose label the pencil opens. */
+const treeNames = new Map();
+function holdName(tree, el) {
+  if (el) treeNames.set(tree.projectPath, el);
+  else treeNames.delete(tree.projectPath);
+}
+
+/** A project's trees; under a search, all of a project it named, else the hits. */
+function treesOf(project) {
+  const trees = (split.value.linked.get(project.projectPath) || []).filter(t => !t.tree?.gone);
+  const hits = matchedPaths.value;
+  return !hits || hits.has(project.projectPath) ? trees : trees.filter(t => hits.has(t.projectPath));
+}
+
+const filteredProjects = computed(() => {
+  const hits = matchedPaths.value;
+  const list = split.value.tops.filter(p => !hits || hits.has(p.projectPath) || treesOf(p).length);
 
   if (sortOrder.value === 'name') {
     list.sort((a, b) => {
@@ -311,6 +378,7 @@ async function setArchived(project, archived) {
   // queue skips archived projects, so nothing else would ever ask.
   if (!archived) {
     queueGen++;
+    askedAt.delete(p);
     runInfoQueue(queueGen, [project]);
   }
 }
@@ -355,8 +423,12 @@ async function runInfoQueue(gen, list) {
     // An archived project is not asked about at all — main.js would refuse
     // anyway, but not sending the call is the point of archiving.
     if (isArchived(project.projectPath)) continue;
-    if (projectInfo[project.projectPath]) continue; // already loaded, skip
-    loadingPaths.add(project.projectPath);
+    if (project.hidden) continue;
+    // Asked again now and then: work goes on outside the app too. Main answers
+    // from what it has and runs git only when that is old (project-polling.js).
+    if (Date.now() - (askedAt.get(project.projectPath) || 0) < ASK_AGAIN_MS) continue;
+    askedAt.set(project.projectPath, Date.now());
+    if (!projectInfo[project.projectPath]) loadingPaths.add(project.projectPath);
     try {
       const info = await window.api.getProjectInfo(project.projectPath);
       if (queueGen !== gen) break;
@@ -395,6 +467,7 @@ defineExpose({
   },
   setSearch(q) { searchQuery.value = q || ''; },
   clearActive() { activeProjectPath.value = null; },
+  setActive(path) { activeProjectPath.value = path; },
   updateProjectInfo(path, info) {
     if (info) {
       pendingInfoUpdates[path] = info;

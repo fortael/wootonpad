@@ -678,7 +678,8 @@ function loop(t) {
   lastFrame = t;
   now.value = t;
 }
-const animating = computed(() => !reduceMotion.value && store.activeTab === 'chat');
+// `bare` is the preview in Settings, mounted only while it is on screen.
+const animating = computed(() => !reduceMotion.value && (props.bare || store.activeTab === 'chat'));
 function startFrames() { if (!raf) { lastFrame = 0; raf = requestAnimationFrame(loop); } }
 function stopFrames() { cancelAnimationFrame(raf); raf = 0; }
 watch(animating, on => (on ? startFrames() : stopFrames()));

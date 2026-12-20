@@ -868,14 +868,14 @@ const projectsCallbacks = {
   addProject: () => window.__sb?.addProject?.(),
   addProjectsFolder: () => window.__sb?.addProjectsFolder?.(),
   projectRemoved: () => window.__sb?.projectRemoved?.(),
+  setTreeHidden: (path, hidden) => window.__sb?.setTreeHidden?.(path, hidden),
 };
 
 const projectViewerCallbacks = {
   newSession: (p, btn) => window.__sb?.newSession?.(p, btn),
   onTabChange: (tab) => window.__sb?.onPvTabChange?.(tab),
-  worktreeDeleted: (worktreePath) => {
-    store.projects = store.projects.filter(p => p.projectPath !== worktreePath);
-  },
+  // Which tree the page is on, for the row to light up in the list.
+  viewing: (path) => projectsRef.value?.setActive(path),
 };
 
 // ── Mount lifecycle ───────────────────────────────────────────────
@@ -938,13 +938,12 @@ onMounted(async () => {
   // GridCardsApp exposes addCard/updateCard/removeCard/clearAll directly
   window.vueGrid = gridCardsRef.value;
 
-  const worktreePattern = /^(.+?)\/\.claude\/worktrees\/([^/]+)\/?$/;
   window.vueProjectViewer = {
+    // A tree is opened on its project's page, with the tree picked.
     open: (proj) => {
-      const worktrees = store.projects
-        .filter(p => { const m = p.projectPath.match(worktreePattern); return m && m[1] === proj.projectPath; })
-        .map(p => ({ projectPath: p.projectPath, name: p.projectPath.match(worktreePattern)?.[2] || p.projectPath }));
-      projectViewerRef.value?.open(proj, worktrees);
+      const main = proj.worktreeOf && store.allProjects.find(p => p.projectPath === proj.worktreeOf);
+      projectViewerRef.value?.open(main || proj, proj.projectPath);
+      projectsRef.value?.setActive(proj.projectPath);
     },
     close: () => projectViewerRef.value?.close(),
     setTab: (tab) => projectViewerRef.value?.setTab(tab),
@@ -960,7 +959,6 @@ onMounted(async () => {
   window.isPlainTerminal = isPlainTerminal;
   window.vueJsonlViewer = {
     open: (s) => jsonlRef.value?.open(s),
-    openSubagent: (sessionId, agent) => jsonlRef.value?.openSubagent(sessionId, agent),
   };
 
   // A sub-agent is not a session, so it has no row to click anywhere else —

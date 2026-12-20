@@ -63,6 +63,7 @@
 </template>
 
 <script setup>
+import { splitTrees } from '../worktrees.js';
 import { computed } from 'vue';
 import { store } from '../store.js';
 import SbIcon from './SbIcon.vue';
@@ -188,12 +189,11 @@ const planItems = computed(() => (store.plans || []).map((plan) => {
 // store.allProjects, not store.projects: which projects exist is not a question
 // the sessions filter tab gets to answer. Worktrees are folded into their
 // parent on the tab itself and are not rows of their own here either.
-const WORKTREE_RE = /\/\.claude\/worktrees\/[^/]+\/?$/;
 
 const projectItems = computed(() => {
   const all = store.allProjects?.length ? store.allProjects : store.projects;
-  return (all || [])
-    .filter(p => !WORKTREE_RE.test(p.projectPath) && !p.isGroupContainer)
+  return splitTrees(all).tops
+    .filter(p => !p.isGroupContainer)
     .map(p => ({
       key: p.projectPath,
       projectPath: p.projectPath,

@@ -204,10 +204,14 @@ async function fakeSession(id, query = {}) {
     }),
   });
   const seen = [];
-  await sdkSession.startSdkSession(id, { projectPath: '/tmp', isNew: true, onMessage: (_, m) => seen.push(m) });
+  const moves = [];
+  await sdkSession.startSdkSession(id, {
+    projectPath: '/tmp', isNew: true, onMessage: (_, m) => seen.push(m), onSessionId: (...move) => moves.push(move),
+  });
   return {
     sdkSession,
     seen,
+    moves,
     nextPrompt: async () => (await prompts.next()).value,
     emit: async (m) => { stream.push(m); await new Promise(r => setImmediate(r)); },
     end: () => { sdkSession.stopSdkSession(id); stream.close(); sdkSession.configure({ loadSdk: null }); },
@@ -280,6 +284,23 @@ test('/clear moves the process to the new id and lets go of the old one', async 
   sdkSession.stopSdkSession('after');
   stream.close();
   sdkSession.configure({ loadSdk: null });
+});
+
+test('/clear NAME names the conversation that begins, not the one that ends', async () => {
+  const s = await fakeSession('clear-1');
+  s.sdkSession.sendSdkInput('clear-1', '/clear', 'u1');
+  s.sdkSession.sendSdkInput('clear-1', ' /clear  DEV-1\n button ', 'u2');
+  s.sdkSession.sendSdkInput('clear-1', '/clearly not a command', 'u3');
+  assert.equal((await s.nextPrompt()).message.content, '/clear');
+  assert.equal((await s.nextPrompt()).message.content, '/clear', 'the CLI would give the name to the old one');
+  assert.equal((await s.nextPrompt()).message.content, '/clearly not a command');
+  for (const id of ['clear-2', 'clear-3']) {
+    await s.emit({ type: 'conversation_reset', trigger: 'clear' });
+    await s.emit({ type: 'system', subtype: 'init', session_id: id });
+  }
+  assert.deepEqual(s.moves.map(([, to, info]) => [to, info.cleared, info.name]), [['clear-2', true, ''], ['clear-3', true, 'DEV-1 button']]);
+  s.sdkSession.stopSdkSession('clear-3');
+  s.end();
 });
 
 test('a prompt is queued until the CLI takes it up, and a stopped session says it is gone', async () => {

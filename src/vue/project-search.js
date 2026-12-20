@@ -33,6 +33,8 @@ export function matchProjectPaths(projects, query) {
     // but it also matches the home directory every project sits under, which
     // makes "users" select all of them. Name first, folder second.
     if (projectName(projectPath).toLowerCase().includes(q)) { out.add(projectPath); continue; }
+    // What a working tree is being used for, as good a name as its folder's.
+    if (p.tree?.alias?.toLowerCase().includes(q)) { out.add(projectPath); continue; }
     if (folderPart(projectPath).toLowerCase().includes(q)) out.add(projectPath);
   }
   return out;

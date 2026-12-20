@@ -152,6 +152,7 @@ test('a first reading with no reset time is a baseline, not a spend', () => {
 test('worktrees fold into their project, the chat folder is Buddy, groups stay groups', () => {
   const ctx = { chatDirs: ['/h/.acc/wooton-chat'], groupsRoot: '/h/.acc/groups' };
   assert.equal(L.projectKeyFor('/p/app/.claude/worktrees/fix-1', ctx), '/p/app');
+  assert.equal(L.projectKeyFor('/p/app2', { ...ctx, worktreeParents: { '/p/app2': '/p/app' } }), '/p/app');
   assert.equal(L.projectKeyFor('/h/.acc/wooton-chat', ctx), 'buddy');
   assert.equal(L.projectKeyFor('/h/.acc/groups/group-2', ctx), '/h/.acc/groups/group-2');
   assert.equal(L.projectKeyFor('/p/app', ctx), '/p/app');

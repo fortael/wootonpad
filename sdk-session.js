@@ -188,6 +188,8 @@ async function startSdkSession(sessionId, opts) {
     sent: new Set(),
     // Those still waiting for their turn: uuid → content.
     queued: new Map(),
+    // What each `/clear` still to come asked the next conversation to be called.
+    clearNames: [],
     abort,
     exited: false,
     startedAt: Date.now(),
@@ -412,7 +414,10 @@ function route(entry, message, opts) {
   // `/clear` ends the conversation, not the process: the next `init` carries a
   // new id and the old transcript is closed. That id is the one to follow —
   // `new_conversation_id` here is a different one.
-  if (message.type === 'conversation_reset') entry.cleared = message.trigger === 'clear';
+  if (message.type === 'conversation_reset') {
+    entry.cleared = message.trigger === 'clear';
+    if (entry.cleared) entry.nextName = entry.clearNames.shift() || '';
+  }
 
   if (message.type === 'system' && message.subtype === 'init' && message.session_id) {
     if (message.session_id !== entry.realSessionId) {
@@ -426,7 +431,7 @@ function route(entry, message, opts) {
         sessions.set(message.session_id, entry);
       }
       log.info(`[sdk] session=${previous} ${cleared ? 'cleared, now' : 're-keyed to'} ${message.session_id}`);
-      opts.onSessionId?.(previous, message.session_id, { cleared });
+      opts.onSessionId?.(previous, message.session_id, { cleared, name: cleared ? entry.nextName : '' });
     }
     entry.cleared = false;
   }
@@ -464,6 +469,18 @@ function route(entry, message, opts) {
 }
 
 /**
+ * `/clear NAME`, or one of its other names. The CLI would title the conversation
+ * being left; here the name is for the one that begins, so the CLI is sent the
+ * bare command and the name is kept until the new session has an id.
+ *
+ * @returns {{ name: string }|null} null for any other prompt
+ */
+function clearCommand(content) {
+  const found = typeof content === 'string' && content.trim().match(/^\/(?:clear|reset|new)(?:\s+([\s\S]+))?$/);
+  return found ? { name: (found[1] || '').replace(/\s+/g, ' ').trim() } : null;
+}
+
+/**
  * Queue a prompt. Accepted while a turn is running — it lands after it.
  *
  * @param {string} sessionId
@@ -478,7 +495,9 @@ function sendSdkInput(sessionId, content, uuid = randomUUID()) {
   if (!isPromptContent(content)) return { ok: false, error: 'Empty input' };
   entry.sent.add(uuid);
   entry.queued.set(uuid, content);
-  entry.inputs.push({ ...userMessage(content), uuid });
+  const clear = clearCommand(content);
+  if (clear) entry.clearNames.push(clear.name);
+  entry.inputs.push({ ...userMessage(clear?.name ? '/clear' : content), uuid });
   return { ok: true };
 }
 

@@ -268,7 +268,8 @@ window.api.onSessionDetected((tempId, realId) => {
 // conversation, and main has archived the old one. So the old row stays what it
 // was, and the open view moves on to a new session — pending, because there is
 // no transcript until something is said in it.
-function followClearedSession(oldId, newId) {
+// `name` is what `/clear NAME` called it.
+function followClearedSession(oldId, newId, name) {
   const old = sessionMap.get(oldId) || openSessions.get(oldId)?.session;
   markSessionMode(oldId, null);
   if (!old) { loadProjects(); return; }
@@ -278,7 +279,7 @@ function followClearedSession(oldId, newId) {
   const session = {
     ...groupFields(old.group),
     sessionId: newId, summary: 'New session', firstPrompt: '', projectPath: old.projectPath,
-    name: null, starred: 0, archived: 0, messageCount: 0, modified: now, created: now,
+    name: name || null, starred: 0, archived: 0, messageCount: 0, modified: now, created: now,
     accountId: old.accountId,
   };
   const listPath = old.group
@@ -305,7 +306,7 @@ function followClearedSession(oldId, newId) {
   loadProjects();
 }
 
-window.api.onSessionForked((oldId, newId, { cleared } = {}) => {
+window.api.onSessionForked((oldId, newId, { cleared, name } = {}) => {
   const store = window.vueStore;
   if (store?.sdkSessionIds?.has(oldId)) {
     markSessionMode(newId, 'sdk');
@@ -313,7 +314,7 @@ window.api.onSessionForked((oldId, newId, { cleared } = {}) => {
     store.carriedControls.delete(oldId);
     if (controls) store.carriedControls.set(newId, controls);
   }
-  if (cleared) { followClearedSession(oldId, newId); return; }
+  if (cleared) { followClearedSession(oldId, newId, name); return; }
 
   const entry = openSessions.get(oldId);
   if (!entry) return;
@@ -496,7 +497,7 @@ function refreshSidebar({ resort = false } = {}) {
   // When searching, always use all projects (search ignores archive filter)
   const projects = (searchMatchIds !== null)
     ? cachedAllProjects
-    : (showArchived ? cachedAllProjects : cachedProjects);
+    : (showArchived ? cachedAllProjects.filter(p => !p.hidden) : cachedProjects);
 
   // Vue sidebar handles its own filtering; just pass the full project list
   window.vueSidebar?.setProjects(projects);
@@ -906,9 +907,14 @@ async function launchNewSession(project, sessionOptions, extra = {}) {
   setActiveSession(sessionId);
 
   // Expand the project group in sidebar if it's collapsed
-  const _folderId = 'project-' + (extra.listPath || projectPath).replace(/[^a-zA-Z0-9_-]/g, '_');
-  const _groupHeader = document.getElementById('ph-' + _folderId);
-  if (_groupHeader?.classList.contains('collapsed')) _groupHeader.click();
+  // and the working tree inside it.
+  for (const path of [project.worktreeOf, extra.listPath || projectPath]) {
+    if (!path) continue;
+    const id = 'ph-project-' + path.replace(/[^a-zA-Z0-9_-]/g, '_');
+    for (const header of [document.getElementById(id), document.getElementById(id + '_main')]) {
+      if (header?.classList.contains('collapsed')) header.click();
+    }
+  }
 
   const entry = createTerminalEntry(session);
 
@@ -946,12 +952,17 @@ async function launchGroupSession({ projects, name, prompt }) {
   return { ok: true, group };
 }
 
-// Real projects only: the group container is not something a group can
-// contain, and a worktree is reached through its parent.
+// Projects and their working trees: a group can span a tree as well as a
+// project. Not the group container, and not a tree that has been removed.
 function pickableProjects() {
   return cachedAllProjects
-    .filter(p => !p.isGroupContainer && !/\/\.claude\/worktrees\//.test(p.projectPath))
-    .map(p => ({ projectPath: p.projectPath, lastActivity: p.sessions[0]?.modified || null }));
+    .filter(p => !p.isGroupContainer && !p.tree?.gone && !p.hidden)
+    .map(p => ({
+      projectPath: p.projectPath, tree: p.tree, worktreeOf: p.worktreeOf,
+      lastActivity: p.sessions[0]?.modified || null,
+      // Says which trees are free.
+      running: p.sessions.filter(s => activePtyIds.has(s.sessionId)).length,
+    }));
 }
 
 function showNewGroupDialog() {
@@ -2003,11 +2014,17 @@ window.__sb = {
     loadProjects();
   },
 
+  // The x on a working tree in the sessions list.
   removeProject: async (path) => {
     const name = path.split('/').pop();
-    if (!confirm(`Hide worktree "${name}"?\n\nSession files are not deleted.`)) return;
-    await window.api.removeProject(path);
-    loadProjects();
+    if (!confirm(`Hide worktree "${name}" from the sessions list?\n\nIt stays on the Projects tab, where you can bring it back.`)) return;
+    await window.__sb.setTreeHidden(path, true);
+  },
+
+  setTreeHidden: async (path, hidden) => {
+    await window.api.setProjectHidden(path, hidden);
+    await loadProjects();
+    renderProjectsPanel();
   },
 
   openPlan: (plan) => openPlan(plan),

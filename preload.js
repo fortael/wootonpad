@@ -165,6 +165,10 @@ contextBridge.exposeInMainWorld('api', {
   // Kills the summarize run in flight; resolves the pending call as cancelled.
   boardSummarizeAbort: () => ipcRenderer.invoke('board-summarize-abort'),
   getGitUserInfo: (projectPath) => ipcRenderer.invoke('get-git-user-info', projectPath),
+  setProjectHidden: (projectPath, hidden) => ipcRenderer.invoke('set-project-hidden', projectPath, hidden),
+  // What is being worked on in a working tree — worktrees.js.
+  setWorktreeAlias: (folder, alias) => ipcRenderer.invoke('set-worktree-alias', folder, alias),
+  createWorktree: (folder, options) => ipcRenderer.invoke('create-worktree', folder, options),
   deleteWorktree: (projectPath, worktreePath) => ipcRenderer.invoke('delete-worktree', projectPath, worktreePath),
   getFileTree: (projectPath) => ipcRenderer.invoke('get-file-tree', projectPath),
   listPathCompletions: (projectPath, token) => ipcRenderer.invoke('list-path-completions', projectPath, token),

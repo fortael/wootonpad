@@ -1,12 +1,17 @@
 <template>
   <div :class="isWorktree ? 'worktree-group' : 'project-group'" :id="folderId">
 
-    <!-- Worktree header -->
-    <div v-if="isWorktree" class="worktree-header" :class="{ collapsed }" :id="'ph-' + folderId" @click.self="toggle">
-      <span class="worktree-branch-icon" @click.stop="toggle"><SbIcon name="git-branch" :size="13" tone="muted" /></span>
-      <span class="worktree-name" @click.stop="toggle">{{ worktreeName }}</span>
-      <button class="worktree-hide-btn" data-tooltip="Hide worktree" @click.stop="$emit('remove-project', project.projectPath)"><SbIcon name="x" :size="12" tone="muted" /></button>
-      <button class="project-new-btn worktree-new-btn" data-tooltip="New session in worktree" @click.stop="$emit('new-session', project, $event.currentTarget)"><SbIcon name="plus" :size="12" tone="muted" /></button>
+    <!-- One working tree of the project. -->
+    <div v-if="isWorktree" class="worktree-header" :class="{ collapsed, 'has-active-session': hasActiveSession }" :id="'ph-' + folderId" :data-tooltip="treeHint" @click.self="toggle">
+      <span class="worktree-branch-icon" @click.stop="toggle"><SbIcon :name="project.worktreeOf ? 'git-branch' : 'folder'" :size="13" tone="muted" /></span>
+      <TreeName ref="nameRef" class="worktree-name" :project="project" @click.stop="toggle" />
+      <div class="worktree-actions">
+        <button v-if="!project.tree?.gone" class="project-open-btn" data-tooltip="Label what is worked on here" aria-label="Label this tree" @click.stop="nameRef.edit()"><SbIcon name="pencil" :size="12" tone="muted" /></button>
+        <button class="project-open-btn" data-tooltip="Open this tree" aria-label="Open this tree" @click.stop="openProject"><SbIcon name="square-arrow-out-up-right" :size="12" tone="muted" /></button>
+        <button class="project-archive-btn" data-tooltip="Archive this tree's sessions" aria-label="Archive this tree's sessions" @click.stop="archiveAll"><SbIcon name="archive" :size="12" tone="muted" /></button>
+        <button v-if="project.worktreeOf" class="worktree-hide-btn" data-tooltip="Hide worktree" aria-label="Hide worktree" @click.stop="$emit('remove-project', project.projectPath)"><SbIcon name="x" :size="12" tone="muted" /></button>
+        <button v-if="!project.tree?.gone" class="project-new-btn worktree-new-btn" data-tooltip="New session in worktree" aria-label="New session in worktree" @click.stop="$emit('new-session', project, $event.currentTarget)"><SbIcon name="plus" :size="12" tone="muted" /></button>
+      </div>
     </div>
 
     <!-- Grouped sessions header. Not a project: it has no page to open, no
@@ -55,43 +60,34 @@
 
     <!-- Sessions list -->
     <div :class="isWorktree ? 'worktree-sessions' : 'project-sessions'" :id="'sessions-' + folderId">
+      <!-- A project with several working trees is a group of them, the main one
+           included: its own sessions are one tree's among the others. -->
+      <ProjectGroup
+        v-for="wt in trees"
+        :key="wt.projectPath"
+        :project="wt"
+        :is-worktree="true"
+        :active-pty-ids="activePtyIds"
+        :active-session-id="activeSessionId"
+        :session-busy-state="sessionBusyState"
+        :attention-sessions="attentionSessions"
+        :response-ready-sessions="responseReadySessions"
+        :search-match-ids="wt._projectMatched ? null : searchMatchIds"
+        :show-archived="showArchived"
+        :show-starred-only="showStarredOnly"
+        :show-running-only="showRunningOnly"
+        :show-today-only="showTodayOnly"
+        :visible-session-count="visibleSessionCount"
+        :session-max-age-days="sessionMaxAgeDays"
+        @open="(s) => $emit('open', s)"
+        @new-session="(p, btn) => $emit('new-session', p, btn)"
+        @settings="(path) => $emit('settings', path)"
+        @archive-sessions="(sessions) => $emit('archive-sessions', sessions)"
+        @remove-project="(path) => $emit('remove-project', path)"
+      />
 
-      <template v-for="item in visibleItems" :key="item.type === 'slug' ? 'slug-' + item.slug : item.session.sessionId">
-        <SlugGroup
-          v-if="item.type === 'slug'"
-          :slug="item.slug"
-          :sessions="item.sessions"
-          :active-pty-ids="activePtyIds"
-          :active-session-id="activeSessionId"
-          :session-busy-state="sessionBusyState"
-          :attention-sessions="attentionSessions"
-          :response-ready-sessions="responseReadySessions"
-          @open="(s) => $emit('open', s)"
-          @archive-all="(sessions) => $emit('archive-sessions', sessions)"
-        />
-        <SessionItem
-          v-else
-          :session="item.session"
-          :is-active="activeSessionId === item.session.sessionId"
-          :is-running="activePtyIds.has(item.session.sessionId)"
-          :is-busy="sessionBusyState.get(item.session.sessionId) || false"
-          :is-attention="attentionSessions.has(item.session.sessionId)"
-          :is-response-ready="responseReadySessions.has(item.session.sessionId)"
-          @open="$emit('open', item.session)"
-        />
-      </template>
-
-      <div
-        v-if="olderItems.length > 0"
-        class="sessions-more-toggle"
-        :class="{ expanded: showOlder }"
-        @click="showOlder = !showOlder"
-      >
-        {{ showOlder ? '- hide older' : `+ ${olderItems.length} older` }}
-      </div>
-
-      <template v-if="showOlder">
-        <template v-for="item in olderItems" :key="item.type === 'slug' ? 'slug-' + item.slug : item.session.sessionId">
+      <template v-if="!trees.length">
+        <template v-for="item in visibleItems" :key="item.type === 'slug' ? 'slug-' + item.slug : item.session.sessionId">
           <SlugGroup
             v-if="item.type === 'slug'"
             :slug="item.slug"
@@ -115,32 +111,43 @@
             @open="$emit('open', item.session)"
           />
         </template>
-      </template>
 
-      <!-- Nested worktree sub-groups -->
-      <ProjectGroup
-        v-for="wt in worktrees"
-        :key="wt.projectPath"
-        :project="wt"
-        :is-worktree="true"
-        :active-pty-ids="activePtyIds"
-        :active-session-id="activeSessionId"
-        :session-busy-state="sessionBusyState"
-        :attention-sessions="attentionSessions"
-        :response-ready-sessions="responseReadySessions"
-        :search-match-ids="searchMatchIds"
-        :show-archived="showArchived"
-        :show-starred-only="showStarredOnly"
-        :show-running-only="showRunningOnly"
-        :show-today-only="showTodayOnly"
-        :visible-session-count="visibleSessionCount"
-        :session-max-age-days="sessionMaxAgeDays"
-        @open="(s) => $emit('open', s)"
-        @new-session="(p, btn) => $emit('new-session', p, btn)"
-        @settings="(path) => $emit('settings', path)"
-        @archive-sessions="(sessions) => $emit('archive-sessions', sessions)"
-        @remove-project="(path) => $emit('remove-project', path)"
-      />
+        <div
+          v-if="olderItems.length > 0"
+          class="sessions-more-toggle"
+          :class="{ expanded: showOlder }"
+          @click="showOlder = !showOlder"
+        >
+          {{ showOlder ? '- hide older' : `+ ${olderItems.length} older` }}
+        </div>
+
+        <template v-if="showOlder">
+          <template v-for="item in olderItems" :key="item.type === 'slug' ? 'slug-' + item.slug : item.session.sessionId">
+            <SlugGroup
+              v-if="item.type === 'slug'"
+              :slug="item.slug"
+              :sessions="item.sessions"
+              :active-pty-ids="activePtyIds"
+              :active-session-id="activeSessionId"
+              :session-busy-state="sessionBusyState"
+              :attention-sessions="attentionSessions"
+              :response-ready-sessions="responseReadySessions"
+              @open="(s) => $emit('open', s)"
+              @archive-all="(sessions) => $emit('archive-sessions', sessions)"
+            />
+            <SessionItem
+              v-else
+              :session="item.session"
+              :is-active="activeSessionId === item.session.sessionId"
+              :is-running="activePtyIds.has(item.session.sessionId)"
+              :is-busy="sessionBusyState.get(item.session.sessionId) || false"
+              :is-attention="attentionSessions.has(item.session.sessionId)"
+              :is-response-ready="responseReadySessions.has(item.session.sessionId)"
+              @open="$emit('open', item.session)"
+            />
+          </template>
+        </template>
+      </template>
     </div>
   </div>
 </template>
@@ -152,6 +159,7 @@ import SlugGroup from './SlugGroup.vue';
 import ProjectAvatar from './ProjectAvatar.vue';
 import SbIcon from './SbIcon.vue';
 import { filterSessions } from '../session-filter.js';
+import TreeName from './TreeName.vue';
 
 const props = defineProps({
   project: { type: Object, required: true },
@@ -168,14 +176,18 @@ const props = defineProps({
   showTodayOnly: Boolean,
   visibleSessionCount: { type: Number, default: 10 },
   sessionMaxAgeDays: { type: Number, default: 3 },
-  worktrees: { type: Array, default: () => [] },
+  // Every working tree of the project, the main one first; empty when there is
+  // only that.
+  trees: { type: Array, default: () => [] },
 });
 
 const emit = defineEmits([
   'open', 'new-session', 'settings', 'archive-sessions', 'remove-project',
 ]);
 
-const folderId = computed(() => 'project-' + props.project.projectPath.replace(/[^a-zA-Z0-9_-]/g, '_'));
+// The main tree is listed twice, as the project and as one of its trees.
+const folderId = computed(() => 'project-' + props.project.projectPath.replace(/[^a-zA-Z0-9_-]/g, '_')
+  + (props.isWorktree && !props.project.worktreeOf ? '_main' : ''));
 
 const avatar = computed(() =>
   window.getProjectAvatar ? window.getProjectAvatar(props.project.projectPath) : { initials: '?', color: '#666' }
@@ -185,13 +197,17 @@ const shortName = computed(() =>
   props.project.projectPath.split('/').filter(Boolean).slice(-2).join('/')
 );
 
+/** What is behind this header, in all of its trees. */
+const allSessions = computed(() => (props.trees.length ? props.trees : [props.project]).flatMap(p => p.sessions || []));
+
 const hasActiveSession = computed(() =>
-  !!props.activeSessionId && (props.project.sessions || []).some(s => s.sessionId === props.activeSessionId)
+  !!props.activeSessionId && allSessions.value.some(s => s.sessionId === props.activeSessionId)
 );
 
-const worktreeName = computed(() => {
-  const match = props.project.projectPath.match(/\/\.claude\/worktrees\/([^/]+)\/?$/);
-  return match?.[1] || props.project.projectPath.split('/').pop();
+const treeHint = computed(() => {
+  const { tree, projectPath } = props.project;
+  if (tree?.gone) return `${projectPath} — the tree was removed, its sessions are kept`;
+  return tree?.branch ? `${projectPath} · ${tree.branch}` : projectPath;
 });
 
 // Initial collapse state: auto-collapse stale or project-name-only matches.
@@ -204,11 +220,13 @@ function initialCollapsed() {
   // match set, is what says "this group is a search result, open it".
   if (props.project._projectMatched) return false;
   if (props.searchMatchIds || props.showStarredOnly || props.showRunningOnly) return false;
-  const sessions = props.project.sessions || [];
+  const sessions = allSessions.value;
   if (sessions.length === 0) return false;
   const mostRecent = sessions.reduce((a, b) => new Date(b.modified) > new Date(a.modified) ? b : a);
   return (Date.now() - new Date(mostRecent.modified)) > props.sessionMaxAgeDays * 86400000;
 }
+
+const nameRef = ref(null);
 
 const collapsed = ref(initialCollapsed());
 
@@ -294,7 +312,7 @@ const olderItems = computed(() => {
 });
 
 async function archiveAll() {
-  emit('archive-sessions', props.project.sessions.filter(s => !s.archived));
+  emit('archive-sessions', allSessions.value.filter(s => !s.archived));
 }
 
 // Picks the projects first — see showNewGroupDialog in app.js.

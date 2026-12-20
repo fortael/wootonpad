@@ -54,7 +54,7 @@
         <div class="pv-title-wrap">
           <div class="pv-name">
             {{ projectName }}
-            <span v-if="worktrees.length" class="pv-wt-count-badge" :title="`${worktrees.length} worktree${worktrees.length > 1 ? 's' : ''}`">
+            <span v-if="worktrees.length > 1" class="pv-wt-count-badge" :title="`${worktrees.length} working trees`">
               <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
               {{ worktrees.length }}
             </span>
@@ -63,26 +63,6 @@
           <div class="pv-path">{{ viewedPath }}</div>
         </div>
         <button class="pv-new-btn" @click="newSession($event)">+ New session</button>
-      </div>
-
-      <!-- Worktree switcher -->
-      <div v-if="worktrees.length" class="pv-worktree-bar">
-        <button
-          class="pv-wt-btn"
-          :class="{ active: viewedPath === project.projectPath }"
-          @click="setViewedPath(project.projectPath)"
-        >main</button>
-        <button
-          v-for="wt in worktrees" :key="wt.projectPath"
-          class="pv-wt-btn pv-wt-btn--deletable"
-          :class="{ active: viewedPath === wt.projectPath }"
-          @click="setViewedPath(wt.projectPath)"
-        >
-          {{ wt.name }}
-          <span class="pv-wt-del" @click.stop="deleteWorktree(wt)" title="Delete worktree and branch">
-            <svg width="8" height="8" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="1" y1="1" x2="11" y2="11"/><line x1="11" y1="1" x2="1" y2="11"/></svg>
-          </span>
-        </button>
       </div>
 
       <!-- Tabs. The app's own tab row rather than a second one that looks
@@ -95,6 +75,8 @@
         @select="activeTab = $event"
       >
         <template #actions>
+          <!-- On the overview it leads the git bar, next to the branch. -->
+          <TreePicker v-if="activeTab !== 'overview'" :trees="worktrees" :path="viewedPath" @pick="setViewedPath" @remove="deleteWorktree" @error="showGitMsg($event, true)" />
           <button
             v-if="activeTab === 'sessions'"
             type="button"
@@ -114,11 +96,13 @@
         <template v-else-if="activeTab === 'overview' && detail">
           <!-- Git toolbar -->
           <div class="pv-git-toolbar">
+            <TreePicker :trees="worktrees" :path="viewedPath" @pick="setViewedPath" @remove="deleteWorktree" @error="showGitMsg($event, true)" />
             <div class="pv-branch-wrap">
               <svg class="pv-branch-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
               <select class="pv-branch-select" :value="detail.branch" @change="switchBranch($event.target.value)" :disabled="gitBusy">
                 <optgroup label="Local">
-                  <option v-for="b in branches" :key="b" :value="b">{{ b }}</option>
+                  <!-- Git keeps a branch to one tree at a time. -->
+                  <option v-for="b in branches" :key="b" :value="b" :disabled="!!takenBranches[b]">{{ takenBranches[b] ? `${b} — in ${takenBranches[b]}` : b }}</option>
                 </optgroup>
                 <optgroup v-if="remoteBranches.length" label="Remote">
                   <option v-for="b in remoteBranches" :key="b" :value="b">{{ b }}</option>
@@ -136,6 +120,10 @@
             <button class="pv-git-btn" @click="showCreateBranch = true" :disabled="gitBusy" title="Create new branch">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
               Branch
+            </button>
+            <button class="pv-git-btn" @click="showCreateTree = true" :disabled="gitBusy" title="Check out a branch in a folder of its own, next to this one">
+              <SbIcon name="folder-tree" :size="13" />
+              Tree
             </button>
             <button class="pv-git-btn" @click="refreshStats" :disabled="statsRefreshing" title="Refresh git stats">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" :style="statsRefreshing ? 'animation:pv-spin 1s linear infinite' : ''"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
@@ -525,6 +513,26 @@
     </div>
 
     <!-- ── Create branch dialog ───────────────────────────────────── -->
+    <div v-if="showCreateTree" class="pv-dialog-overlay" @click.self="showCreateTree = false">
+      <form class="pv-dialog" @submit.prevent="doCreateTree">
+        <div class="pv-dialog-title">New working tree</div>
+        <div class="pv-dialog-body">
+          <input
+            v-model="newTreeBranch"
+            class="pv-dialog-input"
+            placeholder="Branch — an existing one, or a new name"
+            @keydown.escape="showCreateTree = false"
+            autofocus
+          />
+          <div class="pv-dialog-option">A folder next to the project, with that branch checked out. Work in it leaves this one alone.</div>
+        </div>
+        <div class="pv-dialog-actions">
+          <SbButton variant="ghost" type="button" @click="showCreateTree = false">Cancel</SbButton>
+          <SbButton variant="primary" type="submit" :disabled="!newTreeBranch.trim() || gitBusy">Create</SbButton>
+        </div>
+      </form>
+    </div>
+
     <div v-if="showCreateBranch" class="pv-dialog-overlay" @click.self="showCreateBranch = false">
       <div class="pv-dialog">
         <div class="pv-dialog-title">Create branch</div>
@@ -566,6 +574,8 @@ import ChangeTree from './ChangeTree.vue';
 import { withoutNoise, countNoise } from '../git-noise.js';
 import { useExternalEditor } from '../external-editor.js';
 import EditorPicker from './EditorPicker.vue';
+import TreePicker from './TreePicker.vue';
+import { splitTrees, treeName, treeTitle } from '../worktrees.js';
 import ProjectAvatar from './ProjectAvatar.vue';
 import ViewerContentApp from './ViewerContentApp.vue';
 import SessionCard from './SessionCard.vue';
@@ -587,7 +597,17 @@ const TABS = computed(() => [
 const props = defineProps({ callbacks: { type: Object, required: true } });
 
 const project = ref(null);
-const worktrees = ref([]);
+/** The repository's trees, the main one first — kept by the lists, see worktrees.js. */
+const worktrees = computed(() => {
+  const main = project.value?.projectPath;
+  const all = store.allProjects || [];
+  const own = all.find(p => p.projectPath === main);
+  return own ? [own, ...(splitTrees(all).linked.get(main) || []).filter(t => !t.tree?.gone)] : [];
+});
+/** branch → the other tree it is checked out in */
+const takenBranches = computed(() => Object.fromEntries(worktrees.value
+  .filter(t => t.projectPath !== viewedPath.value && t.tree?.branch)
+  .map(t => [t.tree.branch, treeName(t)])));
 const viewedPath = ref('');
 const detail = ref(null);
 const loading = ref(false);
@@ -616,6 +636,8 @@ const confirmPush = ref(false);
 const showCreateBranch = ref(false);
 const newBranchName = ref('');
 const checkoutBranch = ref(true);
+const showCreateTree = ref(false);
+const newTreeBranch = ref('');
 
 // Avatar
 const avatarDataUrl = ref(null);
@@ -826,29 +848,6 @@ watch([viewedPath, _openCount], async ([p]) => {
   branches.value = br?.ok ? br.branches : [];
   remoteBranches.value = br?.ok ? (br.remotes || []) : [];
   if (userInfo?.ok) gitUser.value = { name: userInfo.name, email: userInfo.email };
-  // Reconcile worktrees against actual git state (source of truth: git worktree list)
-  if (det?.worktreePaths !== undefined) {
-    const wtPattern = /^(.+?)\/\.claude\/worktrees\/([^/]+)\/?$/;
-    const actualPaths = new Set(det.worktreePaths);
-    // Remove stale entries
-    const stale = worktrees.value.filter(w => !actualPaths.has(w.projectPath));
-    if (stale.length) {
-      stale.forEach(w => props.callbacks.worktreeDeleted?.(w.projectPath));
-      if (!actualPaths.has(viewedPath.value)) setViewedPath(rootPath || p);
-    }
-    // Add new entries not yet in store.projects
-    const known = new Set(worktrees.value.map(w => w.projectPath));
-    const added = det.worktreePaths
-      .filter(wp => !known.has(wp))
-      .map(wp => { const m = wp.match(wtPattern); return m ? { projectPath: wp, name: m[2] } : null; })
-      .filter(Boolean);
-    if (stale.length || added.length) {
-      worktrees.value = [
-        ...worktrees.value.filter(w => actualPaths.has(w.projectPath)),
-        ...added,
-      ];
-    }
-  }
   loading.value = false;
 });
 
@@ -1250,6 +1249,7 @@ function _pushProjectInfo(path, det) {
     branch: det.branch,
     added: det.totalAdded,
     deleted: det.totalDeleted,
+    untracked: det.untrackedFiles?.length ?? 0,
     unpushedCount: det.unpushedCommits?.length ?? 0,
     containers: det.containers,
   });
@@ -1259,16 +1259,33 @@ function setViewedPath(path) {
   if (path === viewedPath.value) return;
   fileTree.value = [];
   viewedPath.value = path;
+  props.callbacks.viewing?.(path);
 }
 
-async function deleteWorktree(wt) {
-  if (!confirm(`Delete worktree "${wt.name}" and its branch?\n\nThis cannot be undone.`)) return;
-  const res = await window.api.deleteWorktree(project.value.projectPath, wt.projectPath);
+// The tree on screen can be removed from under the page, by an agent or git.
+watch(worktrees, (trees) => {
+  if (trees.length && !trees.some(t => t.projectPath === viewedPath.value)) setViewedPath(project.value.projectPath);
+});
+
+async function doCreateTree() {
+  const branch = newTreeBranch.value.trim();
+  if (!branch || gitBusy.value) return;
+  gitBusy.value = true;
+  const res = await window.api.createWorktree(viewedPath.value, { branch });
+  gitBusy.value = false;
+  if (!res?.ok) { showGitMsg(res?.error || 'Could not create the tree', true, 8000); return; }
+  showCreateTree.value = false;
+  newTreeBranch.value = '';
+  setViewedPath(res.path);
+}
+
+async function deleteWorktree(tree) {
+  const { branch } = tree.tree;
+  if (!confirm(`Delete the working tree "${treeTitle(tree)}"${branch ? ` and its branch "${branch}"` : ''}?\n\n${tree.projectPath}\n\nThe folder goes with everything uncommitted in it. This cannot be undone.`)) return;
+  const res = await window.api.deleteWorktree(project.value.projectPath, tree.projectPath);
   if (!res.ok) { showGitMsg(res.error || 'Failed to delete worktree', true); return; }
-  if (viewedPath.value === wt.projectPath) setViewedPath(project.value.projectPath);
-  worktrees.value = worktrees.value.filter(w => w.projectPath !== wt.projectPath);
-  showGitMsg(`Deleted worktree "${wt.name}"${res.branch ? ` and branch "${res.branch}"` : ''}`);
-  props.callbacks.worktreeDeleted?.(wt.projectPath);
+  setViewedPath(project.value.projectPath);
+  showGitMsg(`Deleted worktree "${treeName(tree)}"${res.branch ? ` and branch "${res.branch}"` : ''}`);
 }
 
 // Full height on the Sessions tab, the same landing a board card's double
@@ -1303,7 +1320,10 @@ async function updateAvatar() {
     avatarLoading.value = false;
   }
 }
-function newSession(e) { if (project.value) props.callbacks.newSession?.(project.value, e?.currentTarget); }
+function newSession(e) {
+  const tree = worktrees.value.find(t => t.projectPath === viewedPath.value) || project.value;
+  if (tree) props.callbacks.newSession?.(tree, e?.currentTarget);
+}
 
 // ── Periodic git refresh when active sessions are running ─────────
 let _gitRefreshTimer = null;
@@ -1321,14 +1341,14 @@ onUnmounted(() => clearInterval(_gitRefreshTimer));
 
 // ── Expose ────────────────────────────────────────────────────────
 defineExpose({
-  open(proj, wts = []) {
+  /** `path`: which of its trees to show; the main one unless said. */
+  open(proj, path = proj?.projectPath) {
     project.value = proj;
-    worktrees.value = wts;
-    viewedPath.value = proj?.projectPath || '';
+    viewedPath.value = path || '';
     _openCount.value++;
   },
   close() {
-    project.value = null; worktrees.value = []; viewedPath.value = '';
+    project.value = null; viewedPath.value = '';
     detail.value = null; activeDiff.value = null; activeFile.value = null;
     if (agentFile.value) closeAgentFile();
     agentData.value = null;

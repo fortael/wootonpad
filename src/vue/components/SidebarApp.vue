@@ -7,10 +7,10 @@
     <section class="sbx-block sbx-block--fill">
       <div class="sbx-block__body sbx-block__body--scroll">
     <ProjectGroup
-      v-for="project in visibleProjects"
+      v-for="{ project, trees } in visibleProjects"
       :key="project.projectPath"
       :project="project"
-      :worktrees="worktreeMap.get(project.projectPath) || []"
+      :trees="trees"
       :active-pty-ids="store.activePtyIds"
       :active-session-id="store.activeSessionId"
       :session-busy-state="store.sessionBusyState"
@@ -39,74 +39,65 @@ import { computed } from 'vue';
 import { store } from '../store.js';
 import ProjectGroup from './ProjectGroup.vue';
 import { projectHasVisibleSessions } from '../session-filter.js';
+import { splitTrees } from '../worktrees.js';
 
 const props = defineProps({
   callbacks: { type: Object, required: true },
 });
 
-const worktreePattern = /^(.+?)\/\.claude\/worktrees\/([^/]+)\/?$/;
+/** A project as the search left it, or null when nothing in it matched. */
+function matched(p) {
+  // A project that matched by name keeps all of its sessions — the query named
+  // the project, so the whole project is the result; trimming it to the
+  // sessions whose titles happen to contain the same string would answer a
+  // question nobody asked.
+  const byName = !!store.searchMatchProjectPaths?.has(p.projectPath);
+  const hits = p.sessions.filter(s => store.searchMatchIds.has(s.sessionId));
+  if (!byName && !hits.length) return null;
+  return {
+    ...p,
+    sessions: byName ? p.sessions : hits,
+    _projectMatched: byName,
+    _projectMatchedOnly: byName && !hits.length,
+  };
+}
 
-const worktreeMap = computed(() => {
-  const map = new Map();
-  for (const p of store.projects) {
-    const match = p.projectPath.match(worktreePattern);
-    if (match) {
-      const parent = match[1];
-      if (!map.has(parent)) map.set(parent, []);
-      map.get(parent).push(p);
-    }
-  }
-  return map;
+// The rules are filterSessions' — written out a second time here, they drifted.
+const hasVisible = p => projectHasVisibleSessions(p, {
+  showArchived: store.showArchived,
+  showStarredOnly: store.showStarredOnly,
+  showRunningOnly: store.showRunningOnly,
+  showTodayOnly: store.showTodayOnly,
+  activePtyIds: store.activePtyIds,
 });
 
-const worktreeSet = computed(() => {
-  const s = new Set();
-  for (const p of store.projects) {
-    if (worktreePattern.test(p.projectPath)) s.add(p.projectPath);
-  }
-  return s;
-});
-
+/**
+ * The projects to list, each with its working trees (none when it has only the
+ * one). Unfiltered, every tree is there, an idle one too: it is where the next
+ * task goes. A filter or a search is a question, and only trees that answer it
+ * stay.
+ *
+ * A project with nothing to show in any tree is a header with nothing behind
+ * it, so it is not listed — Grouped sessions included: the command bar's +
+ * starts those.
+ */
 const visibleProjects = computed(() => {
-  let projects = store.projects;
-
-  if (store.searchMatchIds !== null) {
-    // Search: show every project that matches by session title or by its own
-    // name. A project that matched by name keeps all of its sessions — the
-    // query named the project, so the whole project is the result; trimming it
-    // to the sessions whose titles happen to contain the same string would
-    // answer a question nobody asked.
-    projects = projects
-      .map(p => {
-        const hasMatchingSessions = p.sessions.some(s => store.searchMatchIds.has(s.sessionId));
-        const projectMatched = !!store.searchMatchProjectPaths?.has(p.projectPath);
-        if (!hasMatchingSessions && !projectMatched) return null;
-        return {
-          ...p,
-          sessions: projectMatched ? p.sessions : p.sessions.filter(s => store.searchMatchIds.has(s.sessionId)),
-          _projectMatched: projectMatched,
-          _projectMatchedOnly: projectMatched && !hasMatchingSessions,
-        };
-      })
-      .filter(Boolean);
-  } else {
-    // A project with nothing surviving the filters is a collapsible header with
-    // nothing behind it, so it is not listed. The rules are filterSessions' —
-    // written out a second time here, they drifted.
-    // Grouped sessions included: it used to stay on the unfiltered list as the
-    // one place a group session could be started from, which left an empty
-    // header sitting in Recent while Active dropped it. The command bar's +
-    // starts them now, so it can go when it is empty like anything else.
-    projects = projects.filter(p => projectHasVisibleSessions(p, {
-      showArchived: store.showArchived,
-      showStarredOnly: store.showStarredOnly,
-      showRunningOnly: store.showRunningOnly,
-      showTodayOnly: store.showTodayOnly,
-      activePtyIds: store.activePtyIds,
-    }));
+  const { tops, linked } = splitTrees(store.projects);
+  const searching = store.searchMatchIds !== null;
+  const narrowed = store.showStarredOnly || store.showRunningOnly || store.showTodayOnly;
+  const out = [];
+  for (const top of tops) {
+    const trees = [top, ...(linked.get(top.projectPath) || [])];
+    if (searching) {
+      const project = matched(top);
+      const kept = project?._projectMatched ? trees : trees.map(matched).filter(Boolean);
+      if (kept.length) out.push({ project: project || top, trees: trees.length > 1 ? kept : [] });
+      continue;
+    }
+    const busy = trees.filter(hasVisible);
+    if (busy.length) out.push({ project: top, trees: trees.length > 1 ? (narrowed ? busy : trees) : [] });
   }
-
-  return projects.filter(p => !worktreeSet.value.has(p.projectPath));
+  return out;
 });
 
 function onOpen(session) { props.callbacks.openSession?.(session); }
