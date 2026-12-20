@@ -378,6 +378,9 @@
    transcript and by the composer under it so they cannot drift apart. */
 .sbx-sdk {
   --sbx-chat-max: 1200px;
+  /* And how close to the sides of the pane. Less of it in a narrow one — beside
+     the side panel, or in the board's split — where the width is worth more. */
+  --sbx-chat-pad: calc(var(--space-5) + min(2rem, 4%));
   /* Measured by SessionSdkApp; this is the bare composer, for the first frame. */
   --sbx-composer-h: 110px;
 }
@@ -392,7 +395,7 @@
      right of it, a tool group still fills it. On a wide monitor a line of
      prose was running the whole width of the screen, which is a paragraph
      nobody can track back to the start of. */
-  padding: var(--space-8, 40px) max(var(--space-5), calc((100% - var(--sbx-chat-max)) / 2)) calc(var(--sbx-composer-h) + 40px);
+  padding: var(--space-8, 40px) max(var(--sbx-chat-pad), calc((100% - var(--sbx-chat-max)) / 2)) calc(var(--sbx-composer-h) + 40px);
   /* A streaming answer repaints this on a cadence. Containment keeps that
      inside the transcript instead of invalidating the layout of the sidebar,
      the board and everything else in the document. */
@@ -1355,7 +1358,7 @@
   right: 0;
   bottom: 0;
   /* Lined up with the transcript above it — see .sbx-sdk__body. */
-  padding: 0 max(var(--space-5), calc((100% - var(--sbx-chat-max)) / 2)) var(--space-4);
+  padding: 0 max(var(--sbx-chat-pad), calc((100% - var(--sbx-chat-max)) / 2)) var(--space-4);
   background: var(--surface-panel);
   /* A dialog grows this box upward, and out of flow it would keep growing past
      the top of the pane — over the board, under the splitter and the floating
