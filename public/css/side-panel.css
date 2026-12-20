@@ -1190,6 +1190,8 @@
   color: var(--text-secondary);
 }
 
+.sbx-ctree__from { margin-left: var(--space-2); color: var(--text-tertiary); }
+
 .sbx-ctree .sbx-ctree__name {
   flex: 1;
   min-width: 0;

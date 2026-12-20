@@ -11,7 +11,7 @@
           { loading: loadingFile === row.path },
         ]"
         :style="{ '--sbx-depth': row.depth }"
-        :title="row.path"
+        :title="row.entry?.from ? `${row.entry.from} → ${row.path}` : row.path"
         @click="row.kind === 'dir' ? toggle(row.path) : $emit('open', row.path)"
       >
         <template v-if="row.kind === 'dir'">
@@ -46,7 +46,7 @@
             @change="setFile(row.path, $event.target.checked)"
           />
           <span class="pv-file-status" :class="statusClass(row.entry)">{{ statusChar(row.entry) }}</span>
-          <span class="pv-file-name sbx-ctree__name">{{ row.name }}</span>
+          <span class="pv-file-name sbx-ctree__name">{{ row.name }}<span v-if="row.entry?.from" class="sbx-ctree__from">← {{ oldName(row.entry) }}</span></span>
           <span class="pv-file-diff">
             <span v-if="row.added" class="pv-added">+{{ row.added }}</span>
             <span v-if="row.deleted" class="pv-deleted">&minus;{{ row.deleted }}</span>
@@ -139,7 +139,7 @@ import SbIcon from './SbIcon.vue';
 import { treeRows } from '../file-tree.js';
 
 const props = defineProps({
-  // [{ file, added, deleted }] — get-project-detail's changedFiles
+  // [{ file, added, deleted, from? }] — get-project-detail's changedFiles
   files: { type: Array, default: () => [] },
   // string[] — get-project-detail's untrackedFiles
   untracked: { type: Array, default: () => [] },
@@ -233,11 +233,18 @@ function filesUnder(dir) {
   return props.untracked.filter(p => p === dir || p.startsWith(prefix));
 }
 
+/** Where a renamed file was: its name, or the whole path when it moved as well. */
+function oldName({ file, from }) {
+  const cut = p => p.lastIndexOf('/') + 1;
+  return from.slice(0, cut(from)) === file.slice(0, cut(file)) ? from.slice(cut(from)) : from;
+}
+
 // Same two helpers both pages had, in the one place that draws the rows now.
 // `git diff --numstat` reports a new file as all additions and a deleted one as
 // all deletions, which is the whole of what can be told from it.
 function statusChar(entry) {
   if (!entry) return 'M';
+  if (entry.from) return 'R';
   if (!entry.added && entry.deleted) return 'D';
   if (entry.added && !entry.deleted) return 'A';
   return 'M';

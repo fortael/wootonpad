@@ -3,6 +3,7 @@
 
 const path = require('path');
 const { firstChangedLine, fileInside, jetbrainsScript, openCommands, vscodeWindowsFor } = require('./external-editors');
+const { parseNumstat, NUMSTAT_ARGV } = require('./git-refresh');
 
 const COPIES = 'wooton-diff';        // inside the repository's git folder
 const COMMAND_MS = 20000;
@@ -21,7 +22,13 @@ function createEditorLauncher({ fs, os, execFile, platform, tmpDir, log = consol
   const git = (root, args) => run('git', args, { cwd: root, encoding: 'buffer', maxBuffer: 32 * 1024 * 1024 });
 
   /** The committed version of `file`, empty for one git has never seen. */
-  const committed = (root, file) => git(root, ['show', `HEAD:${file}`]).catch(() => Buffer.alloc(0));
+  const committed = (root, file) => git(root, ['show', `HEAD:${file}`])
+    .catch(async () => {
+      // It may have been renamed since.
+      const { changedFiles } = parseNumstat(await git(root, NUMSTAT_ARGV));
+      return git(root, ['show', `HEAD:${changedFiles.find(f => f.file === file).from}`]);
+    })
+    .catch(() => Buffer.alloc(0));
 
   async function writeCopy(root, kind, file, content) {
     const gitDir = String(await git(root, ['rev-parse', '--absolute-git-dir'])).trim();

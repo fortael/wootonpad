@@ -50,7 +50,7 @@ const subagentTasks = require('./subagent-tasks');
 const sessionGroups = require('./session-groups');
 const wootonMcp = require('./wooton-mcp');
 const buddyMcp = require('./buddy-mcp');
-const { createGitRefresh, parseNumstat, TICK_MS: GIT_TICK_MS } = require('./git-refresh');
+const { createGitRefresh, parseNumstat, withOldNames, NUMSTAT_ARGV, TICK_MS: GIT_TICK_MS } = require('./git-refresh');
 const externalEditors = require('./external-editors');
 const { createEditorLauncher } = require('./editor-launcher');
 const sessionHandover = require('./session-handover');
@@ -1867,7 +1867,7 @@ async function refreshProjectGit(projectPath) {
     execFile(file, argv, options, (err, stdout) => resolve(err ? null : stdout.trim()));
   });
   const [numstat, branch, ahead, others] = await Promise.all([
-    git('diff', '--numstat', 'HEAD'),
+    git(...NUMSTAT_ARGV),
     git('rev-parse', '--abbrev-ref', 'HEAD'),
     git('log', '--format=%h\x1f%s\x1f%an\x1f%ar', '@{u}..HEAD'),
     git(...gitStaging.untrackedArgv()),
@@ -2036,17 +2036,7 @@ ipcMain.handle('get-project-detail', (_event, projectPath) => {
       const others = sh(['git', ...gitStaging.untrackedArgv()], { timeout: 5000 });
       detail.untrackedFiles = others ? others.split('\n').filter(Boolean).slice(0, 200) : [];
     } catch { detail.untrackedFiles = []; }
-    const numstat = sh(['git', 'diff', '--numstat', 'HEAD'], { timeout: 5000 });
-    if (numstat) {
-      detail.changedFiles = numstat.split('\n').filter(Boolean).map(line => {
-        const [added, deleted, file] = line.split('\t');
-        const a = parseInt(added) || 0;
-        const d = parseInt(deleted) || 0;
-        detail.totalAdded += a;
-        detail.totalDeleted += d;
-        return { file, added: a, deleted: d };
-      }).sort((a, b) => (b.added + b.deleted) - (a.added + a.deleted));
-    }
+    Object.assign(detail, parseNumstat(sh(['git', ...NUMSTAT_ARGV], { timeout: 5000 })));
   } catch {}
   // Opening a project, and the Refresh button, are where the compose flag is
   // (re)established — this is the one call that always runs in full, so it is
@@ -2091,7 +2081,7 @@ ipcMain.handle('get-project-changes', (_event, projectPath) => {
   const { execFileSync } = require('child_process');
   try {
     const [file, args, options] = projectExecFile(
-      ['git', 'diff', '--numstat', 'HEAD'], projectPath,
+      ['git', ...NUMSTAT_ARGV], projectPath,
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 },
     );
     return parseNumstat(execFileSync(file, args, options).trim());
@@ -2194,7 +2184,7 @@ ipcMain.handle('git-commit', (_event, projectPath, message, paths) => {
     if (only === null && paths) return { ok: false, error: 'refusing those paths' };
     if (only && !only.length) return { ok: false, error: 'nothing selected to commit' };
     if (only) {
-      projectGit(projectPath, gitStaging.commitPathsArgv(message, only));
+      projectGit(projectPath, gitStaging.commitPathsArgv(message, withOldNames(only, parseNumstat(projectGit(projectPath, NUMSTAT_ARGV)).changedFiles)));
     } else {
       projectGit(projectPath, gitStaging.stageArgv());
       projectGit(projectPath, gitStaging.commitArgv(message));
@@ -2681,18 +2671,21 @@ ipcMain.handle('list-path-completions', (_event, projectPath, token) => {
 });
 
 ipcMain.handle('get-file-diff', (_event, projectPath, filePath) => {
-  const { execFileSync } = require('child_process');
-  let oldContent = '';
-  try {
-    const [file, args, options] = projectExecFile(['git', 'show', `HEAD:${filePath}`], projectPath, {
-      encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    oldContent = execFileSync(file, args, options);
-  } catch {}
+  const git = (argv) => {
+    try { return projectGit(projectPath, argv, { timeout: 5000, maxBuffer: 32 * 1024 * 1024 }); } catch { return null; }
+  };
+  let oldContent = git(['show', `HEAD:${filePath}`]);
+  if (oldContent === null) {
+    // Not there under this name: new, or it had another one.
+    const was = parseNumstat(git(NUMSTAT_ARGV)).changedFiles.find(f => f.file === filePath)?.from;
+    if (was) oldContent = git(['show', `HEAD:${was}`]);
+  }
   try {
     const newContent = fs.readFileSync(hostPath(projectJoin(projectPath, filePath)), 'utf8');
-    return { ok: true, oldContent, newContent, filePath };
+    return { ok: true, oldContent: oldContent || '', newContent, filePath };
   } catch (e) {
+    // Deleted: everything it held is the change.
+    if (e.code === 'ENOENT' && oldContent !== null) return { ok: true, oldContent, newContent: '', filePath };
     return { ok: false, error: e.message };
   }
 });

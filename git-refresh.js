@@ -60,22 +60,41 @@ function createGitRefresh(deps) {
   return { onStatus, tick };
 }
 
-/** `git diff --numstat HEAD` as the changes panel and the caches hold it. */
+/**
+ * What is changed, for parseNumstat. `-z` because the plain form is for people:
+ * a rename comes as `dir/{old => new}`, which is no path, and a name that is
+ * not ASCII comes quoted.
+ */
+const NUMSTAT_ARGV = ['diff', '--numstat', '-z', '-M', 'HEAD'];
+
+/**
+ * NUMSTAT_ARGV's output as the changes panel and the caches hold it. A renamed
+ * file is listed where it is now, with `from`, where it was.
+ */
 function parseNumstat(text) {
   const changedFiles = [];
   let totalAdded = 0;
   let totalDeleted = 0;
-  for (const line of String(text || '').split('\n')) {
-    if (!line) continue;
-    const [added, deleted, file] = line.split('\t');
-    const a = parseInt(added, 10) || 0;   // '-' for a binary file
-    const d = parseInt(deleted, 10) || 0;
+  const fields = String(text || '').split('\0');
+  for (let i = 0; i < fields.length; i++) {
+    const head = fields[i].match(/^\s*(-|\d+)\t(-|\d+)\t([^]*)$/);
+    if (!head) continue;
+    const a = parseInt(head[1], 10) || 0;   // '-' for a binary file
+    const d = parseInt(head[2], 10) || 0;
     totalAdded += a;
     totalDeleted += d;
-    changedFiles.push({ file, added: a, deleted: d });
+    // A rename has no path on the line; the old and the new one follow it.
+    const renamed = head[3] ? {} : { from: fields[++i] };
+    changedFiles.push({ file: head[3] || fields[++i], added: a, deleted: d, ...renamed });
   }
   changedFiles.sort((x, y) => (y.added + y.deleted) - (x.added + x.deleted));
   return { changedFiles, totalAdded, totalDeleted };
 }
 
-module.exports = { createGitRefresh, parseNumstat, TICK_MS };
+/** Paths with the old names of the renamed ones among them: a rename is both. */
+function withOldNames(paths, changedFiles) {
+  const old = new Map(changedFiles.filter(f => f.from).map(f => [f.file, f.from]));
+  return paths.flatMap(p => (old.has(p) ? [old.get(p), p] : [p]));
+}
+
+module.exports = { createGitRefresh, parseNumstat, withOldNames, NUMSTAT_ARGV, TICK_MS };
