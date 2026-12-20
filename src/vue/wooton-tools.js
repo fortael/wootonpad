@@ -13,6 +13,7 @@
 // and arrays, so they can be tested. The DOM half lives in message-render.js.
 
 import { findMentions, previewLine } from './chat-text.js';
+import { describeLink } from '../../work-links.js';
 
 const PREFIX = 'mcp__wooton__';
 
@@ -164,6 +165,10 @@ const TOOLS = {
     verb: 'Listed worktrees', icon: 'git-branch', kind: 'read',
     detail: (input) => (input.projectPath ? baseName(input.projectPath) : ''),
   },
+  work_context: {
+    verb: 'Checked task and links', icon: 'git-pull-request', kind: 'read',
+    detail: (input) => (input.path ? baseName(input.path) : ''),
+  },
   unpushed_work: { verb: 'Checked unpushed work', icon: 'git-fork', kind: 'read' },
   account_limits: { verb: 'Checked usage limits', icon: 'chart-no-axes-column', kind: 'read' },
   list_todos: { verb: 'Listed TODOs', icon: 'list-todo', kind: 'read' },
@@ -208,6 +213,10 @@ const TOOLS = {
   set_worktree_alias: {
     verb: 'Labelled worktree', icon: 'git-branch', kind: 'write',
     detail: (input) => joinDetail(quoted(input.alias, 80) || 'no label', input.path ? baseName(input.path) : ''),
+  },
+  link_work: {
+    verb: (input) => (input.add?.length ? 'Saved links' : 'Removed links'), icon: 'git-pull-request', kind: 'write',
+    detail: (input) => [...(input.add || []), ...(input.remove || [])].map(url => describeLink(url).label).join(', '),
   },
   move_session_to_group: {
     verb: 'Moved session to a group', icon: 'layers', kind: 'write',

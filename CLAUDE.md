@@ -76,6 +76,7 @@ WootonPad = **Electron app**. Session manager + IDE emulator for Claude Code CLI
 | `usage-stats.js` | Usage stats side effects: `workers/usage-scan.js` (incremental transcript read), limit readings (usage API poll + `rate_limit_event`), the queries behind `UsageStats.vue` |
 | `session-handover.js` | What an agent may ask about its own session: which one it is (tool call id → session, from the PreToolUse hook), and carrying it on as a group session with its history. Behind `rename_session` and `move_session_to_group` |
 | `worktrees.js` | A repository's working trees and their aliases, from git's own files; groups project entries by them |
+| `work-links.js` | A branch's task and merge requests: task numbers out of labels and branch names, links saved in git config, noticing a request a session has just opened. Shared by main and the renderer |
 | `desktop-archive.js` | Sessions archived in the official Claude desktop app, archived here too. Reads its files, never writes them: one way only |
 | `session-groups.js` | Group sessions: `<configDir>/groups/group-N` folders, `wooton-group.json` manifest, generated CLAUDE.md |
 | `chat-agent.js` | Chat tab assistant: persistent per-account SDK session in `<configDir>/wooton-chat`, its system prompt |
@@ -120,6 +121,21 @@ so it goes when the tree does. Removed trees stay under their project while they
 have sessions: the `worktreeParents` setting remembers whose they were. Agents
 get `list_worktrees`, `create_worktree`, `set_worktree_alias` and
 `remove_worktree` (asks first).
+
+What a tree is for goes past its label (`work-links.js`). Links to tasks and
+merge requests are saved in the repository's git config under the branch checked
+out there (`branch.<name>.wooton-link`, one line each) — a branch can be in one
+tree at a time, so each tree has its own. Task numbers are also read from the
+label, or from the branch when the label has none; `taskBaseUrl` (Settings →
+Integrations) says where they lead. Shown in the session header and in the side
+panel's Todos and plans (`WorkLinks.vue`); agents get `work_context` and
+`link_work`. A request opened by a session (`glab mr create`, `gh pr create`, or
+a push the server answers with one) is saved from the PostToolUse hook, if its
+address is one of the tree's remotes.
+Every SDK session has the tools for this, in process (`sessionMcpServer`, five
+of `wooton-mcp.js`'s), unless its account has the whole set over Buddy MCP. What
+is saved also goes along with a prompt (`workNote` in `main.js`): the first one,
+and the next after a change.
 
 ### Several accounts at once
 

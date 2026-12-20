@@ -101,3 +101,18 @@ test('a removed tree keeps its sessions under its project', (t) => {
   assert.equal(projects.has('/gone/empty'), false);
   assert.equal(projects.get(`${main}/.claude/worktrees/w`).worktreeOf, main);
 });
+
+test('links saved with a branch are read from git, in every tree, and follow the branch', (t) => {
+  const { main, beside, git, trees } = repo(t);
+  const url = 'https://gitlab.com/g/a/-/merge_requests/1#note;x';
+  git('config', '--add', 'branch.feature/one.wooton-link', url);
+  git('config', '--add', 'branch.feature/one.wooton-link', 'https://j.co/browse/DEV-1');
+  git('remote', 'add', 'origin', 'git@gitlab.com:g/a.git');
+  trees.forget();
+  assert.deepEqual(trees.treeAt(beside).links, [url, 'https://j.co/browse/DEV-1']);
+  assert.deepEqual(trees.treeAt(beside).remotes, ['git@gitlab.com:g/a.git']);
+  assert.deepEqual(trees.treeAt(main).links, []);
+  git('branch', '-m', 'feature/one', 'odd"name');
+  trees.forget();
+  assert.equal(trees.treeAt(beside).links.length, 2);
+});

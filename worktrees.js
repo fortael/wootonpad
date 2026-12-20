@@ -12,6 +12,7 @@
 // read it, and `git worktree remove` takes it away with the tree.
 
 const path = require('path');
+const { LINK_KEY } = require('./work-links');
 
 const ALIAS_FILE = 'wooton-alias';
 const ALIAS_MAX = 120;
@@ -25,6 +26,35 @@ const CLI_TREE = /^(.+?)[\\/]\.claude[\\/]worktrees[\\/][^\\/]+[\\/]?$/;
 const lib = p => (p.startsWith('/') ? path.posix : path);
 const resolveFrom = (base, p) => (lib(p).isAbsolute(p) ? lib(p).normalize(p) : lib(base).join(base, p));
 const baseName = p => p.split(/[\\/]/).filter(Boolean).pop() || p;
+
+/**
+ * What the lists need out of a repository's config: the links saved for each
+ * branch (work-links.js) and where its remotes are. Only lines of that shape
+ * are read; writing is git's job.
+ */
+function parseConfig(text) {
+  const links = new Map();
+  const remotes = [];
+  let branch = null;
+  let remote = false;
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const section = line.match(/^\s*\[\s*([\w.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\s*\]/);
+    if (section) {
+      const name = (section[2] || '').replace(/\\(.)/g, '$1');
+      branch = section[1].toLowerCase() === 'branch' ? name : null;
+      remote = section[1].toLowerCase() === 'remote';
+      continue;
+    }
+    const entry = line.match(/^\s*([\w-]+)\s*=\s*(.*?)\s*$/);
+    if (!entry) continue;
+    const key = entry[1].toLowerCase();
+    // Git quotes a value with a # or a ; in it.
+    const value = entry[2].replace(/^"(.*)"$/, '$1').replace(/\\(.)/g, '$1');
+    if (branch && key === LINK_KEY) links.set(branch, [...(links.get(branch) || []), value]);
+    if (remote && key === 'url') remotes.push(value);
+  }
+  return { links, remotes };
+}
 
 /**
  * @param {{ fs: object, hostPath?: (p: string) => string, now?: () => number }} deps
@@ -56,15 +86,18 @@ function createWorktrees({ fs, hostPath = p => p, now = Date.now }) {
     return common ? { own, common: resolveFrom(own, common) } : null;
   }
 
-  function describe(root, own, main) {
+  function describe(root, own, main, config) {
     const head = read(lib(own).join(own, 'HEAD')) || '';
+    const branch = head.match(/^ref: refs\/heads\/(.+)$/)?.[1] || '';
     return {
       path: root,
       main,
       linked: root !== main,
       name: baseName(root),
-      branch: head.match(/^ref: refs\/heads\/(.+)$/)?.[1] || '',
+      branch,
       alias: read(lib(own).join(own, ALIAS_FILE)) || '',
+      links: config.links.get(branch) || [],
+      remotes: config.remotes,
     };
   }
 
@@ -76,7 +109,8 @@ function createWorktrees({ fs, hostPath = p => p, now = Date.now }) {
     return cached(dirs.common, () => {
       const { common } = dirs;
       const main = lib(common).dirname(common);
-      const out = [describe(main, common, main)];
+      const config = parseConfig(read(lib(common).join(common, 'config')));
+      const out = [describe(main, common, main, config)];
       let ids = [];
       try { ids = fs.readdirSync(hostPath(lib(common).join(common, 'worktrees'))); } catch { /* only the one */ }
       for (const id of ids) {
@@ -84,7 +118,7 @@ function createWorktrees({ fs, hostPath = p => p, now = Date.now }) {
         const pointer = read(lib(own).join(own, 'gitdir'));
         if (!pointer) continue;
         const tree = lib(common).dirname(resolveFrom(own, pointer));
-        if (exists(tree)) out.push(describe(tree, own, main));
+        if (exists(tree)) out.push(describe(tree, own, main, config));
       }
       return out;
     });
@@ -122,7 +156,7 @@ function createWorktrees({ fs, hostPath = p => p, now = Date.now }) {
     return { ok: true, tree: { ...tree, alias: text } };
   }
 
-  return { treesOf, treeAt, setAlias, forget: () => cache.clear() };
+  return { treesOf, treeAt, treeAround, setAlias, forget: () => cache.clear() };
 }
 
 /**
@@ -130,7 +164,7 @@ function createWorktrees({ fs, hostPath = p => p, now = Date.now }) {
  * main projects that are missing: opening a project shows all of its trees,
  * those nothing has been done in yet included.
  *
- * Each gets `tree: { name, alias, branch, gone }`, and a linked one
+ * Each gets `tree: { name, alias, branch, links, gone }`, and a linked one
  * `worktreeOf`, the main tree's path.
  *
  * @param {Map<string, object>} projects  by path; added to and trimmed in place
@@ -142,7 +176,7 @@ function createWorktrees({ fs, hostPath = p => p, now = Date.now }) {
  */
 function groupTrees(projects, { worktrees, hidden, showHidden = false, parents, remember, entry }) {
   const mains = new Set();
-  const label = t => ({ name: t.name, alias: t.alias, branch: t.branch, gone: false });
+  const label = t => ({ name: t.name, alias: t.alias, branch: t.branch, links: t.links, gone: false });
   for (const [root, project] of [...projects]) {
     if (project.isGroupContainer) continue;
     const tree = worktrees.treeAt(root);
@@ -156,7 +190,7 @@ function groupTrees(projects, { worktrees, hidden, showHidden = false, parents, 
     if (!main) continue;
     // Removed, and nothing was ever said in it.
     if (!project.sessions.length) { projects.delete(root); continue; }
-    project.tree = { name: baseName(root), alias: '', branch: '', gone: true };
+    project.tree = { name: baseName(root), alias: '', branch: '', links: [], gone: true };
     project.worktreeOf = main;
   }
   for (const main of mains) {

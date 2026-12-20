@@ -211,3 +211,10 @@ test('rename_session names the calling session when none is given', async () => 
   await mcp.runTool('rename_session', { name: '', sessionId: 's2' });
   assert.deepEqual(renamed, [['s1', 'PROJ-1 Fix it'], ['s2', '']]);
 });
+
+test('every session is given the tools for its own worktree, bar the ones switched off', async () => {
+  const names = async (policy) => Object.keys((await mcp.sessionMcpServer(policy)).instance._registeredTools).sort();
+  assert.deepEqual(await names({}), [...mcp.SESSION_TOOLS].sort());
+  assert.ok(!(await names({ link_work: 'off' })).includes('link_work'));
+  for (const name of mcp.SESSION_TOOLS) assert.ok(mcp.TOOL_NAMES.includes(name));
+});

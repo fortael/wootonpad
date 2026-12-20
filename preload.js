@@ -168,6 +168,7 @@ contextBridge.exposeInMainWorld('api', {
   getGitUserInfo: (projectPath) => ipcRenderer.invoke('get-git-user-info', projectPath),
   setProjectHidden: (projectPath, hidden) => ipcRenderer.invoke('set-project-hidden', projectPath, hidden),
   // What is being worked on in a working tree — worktrees.js.
+  setWorkLinks: (folder, change) => ipcRenderer.invoke('set-work-links', folder, change),
   setWorktreeAlias: (folder, alias) => ipcRenderer.invoke('set-worktree-alias', folder, alias),
   createWorktree: (folder, options) => ipcRenderer.invoke('create-worktree', folder, options),
   deleteWorktree: (projectPath, worktreePath) => ipcRenderer.invoke('delete-worktree', projectPath, worktreePath),

@@ -1281,6 +1281,7 @@ setTimeout(() => {
     }
     window._setReduceMotion?.(global.reduceMotion === true);
     window._setUnreadCounters?.(global.unreadCounters === true);
+    window._setTaskBaseUrl?.(global.taskBaseUrl);
     window._setBuddyPrompts?.(global.buddyPrompts);
     window._setBuddyDesign?.(global.buddyDesign);
   }
@@ -1298,6 +1299,10 @@ window._setReduceMotion = (val) => {
 // Unread counters on rows, Buddy and the tabs — see src/vue/unread.js.
 window._setUnreadCounters = (val) => {
   if (window.vueStore) window.vueStore.unreadCounters = val === true;
+};
+
+window._setTaskBaseUrl = (url) => {
+  if (window.vueStore) window.vueStore.taskBaseUrl = url || '';
 };
 
 window._setBuddyDesign = (id) => {

@@ -1,0 +1,72 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { splitTasks, taskKeys, taskUrl, describeLink, cleanLink, expandLink, workOf, openedRequests, requestIsIn } = require('../work-links');
+
+const MR = 'https://gitlab.com/group/sub/app/-/merge_requests/42';
+
+test('task numbers are found in labels and branch names, and nothing else is', () => {
+  assert.deepEqual(taskKeys('DEV-123 Change button color'), ['DEV-123']);
+  assert.deepEqual(taskKeys('feature/DEV-123_retry and C4S-7, DEV-123'), ['DEV-123', 'C4S-7']);
+  assert.deepEqual(taskKeys('UTF-8 and SHA-256, v-1, hunter-3, DEV-0, ADEV-12x'), []);
+  assert.deepEqual(splitTasks('fix DEV-1 now'), [{ text: 'fix ' }, { text: 'DEV-1', key: 'DEV-1' }, { text: ' now' }]);
+});
+
+test('a task opens from a site, a board, a site under a path, or a template', () => {
+  const cloud = 'https://acme.atlassian.net/browse/DEV-1';
+  for (const base of ['https://acme.atlassian.net', 'acme.atlassian.net/', 'https://acme.atlassian.net/jira',
+    'https://acme.atlassian.net/jira/software/c/projects/DEV/boards/3?x=1', 'https://acme.atlassian.net/browse/DEV-9']) {
+    assert.equal(taskUrl('DEV-1', base), cloud, base);
+  }
+  assert.equal(taskUrl('DEV-1', 'https://acme.com/jira/secure/RapidBoard.jspa?rapidView=3'), 'https://acme.com/jira/browse/DEV-1');
+  assert.equal(taskUrl('DEV-1', 'https://jira.acme.com'), 'https://jira.acme.com/browse/DEV-1');
+  assert.equal(taskUrl('DEV-1', 'https://yt.acme.com/issue/{key}'), 'https://yt.acme.com/issue/DEV-1');
+  assert.equal(taskUrl('DEV-1', ''), '');
+  assert.equal(taskUrl('DEV-1', 'javascript://x'), '');
+});
+
+test('links say what they are', () => {
+  assert.deepEqual(describeLink(MR), { url: MR, kind: 'request', label: '!42', project: 'group/sub/app' });
+  assert.equal(describeLink('https://github.com/o/r/pull/7').label, '#7');
+  assert.equal(describeLink('https://acme.atlassian.net/browse/DEV-1').kind, 'task');
+  assert.equal(describeLink('https://www.figma.com/x').label, 'figma.com');
+  assert.equal(cleanLink(` ${MR}/diffs?tab=1#note_5 `), MR);
+});
+
+test('tasks come from the label, else the branch, and from the saved links', () => {
+  const links = ['https://acme.atlassian.net/browse/DEV-3', MR];
+  const task = tree => workOf(tree, 'https://j.co').tasks;
+  assert.deepEqual(task({ alias: 'DEV-1 x', branch: 'DEV-2', links }), [{ key: 'DEV-1', url: 'https://j.co/browse/DEV-1' }, { key: 'DEV-3', url: links[0] }]);
+  assert.equal(task({ alias: 'x', branch: 'feature/DEV-2-y', links })[0].key, 'DEV-2');
+  assert.deepEqual(task({ alias: '', branch: 'main', links }), [{ key: 'DEV-3', url: links[0] }]);
+  assert.deepEqual(workOf(null, ''), { tasks: [], links: [] });
+});
+
+test('a number typed by hand becomes a link when it is known where it leads', () => {
+  const remotes = ['git@gitlab.com:group/sub/app.git'];
+  assert.equal(expandLink('DEV-7', { base: 'j.co' }).url, 'https://j.co/browse/DEV-7');
+  assert.ok(expandLink('DEV-7').error);
+  assert.equal(expandLink('!42', { remotes }).url, MR);
+  assert.equal(expandLink('!42', { remotes: ['ssh://git@gitlab.com:2222/group/sub/app.git'] }).url, MR);
+  assert.equal(expandLink('#7', { remotes: ['https://github.com/o/r.git'] }).url, 'https://github.com/o/r/pull/7');
+  assert.ok(expandLink('!42', { remotes: ['git@work:group/app.git'] }).error);
+  assert.equal(expandLink(`${MR}/diffs`).url, MR);
+  for (const bad of ['', 'hello', 'javascript:alert(1)', 'https://a b']) assert.ok(expandLink(bad).error, bad);
+});
+
+test('a request is noticed when it is opened, not when it is read about', () => {
+  const bash = (command, stdout, stderr = '') => openedRequests({ tool_name: 'Bash', tool_input: { command }, tool_response: { stdout, stderr } });
+  assert.deepEqual(bash('cd app && glab mr create --fill', `!42 Retry\n ${MR}\n`), [MR]);
+  assert.deepEqual(bash('gh pr create', 'https://github.com/o/r/pull/7\n'), ['https://github.com/o/r/pull/7']);
+  assert.deepEqual(bash('git -C app push -u origin x', '', `remote: View merge request for x:\nremote:   ${MR}\n`), [MR]);
+  assert.deepEqual(bash('git push', '', 'remote: https://gitlab.com/g/a/-/merge_requests/new?x=1'), []);
+  assert.deepEqual(bash('glab mr view 42', MR), []);
+  assert.deepEqual(openedRequests({ tool_name: 'mcp__gitlab__create_merge_request', tool_input: {}, tool_response: [{ type: 'text', text: JSON.stringify({ web_url: MR }) }] }), [MR]);
+  assert.deepEqual(openedRequests({}), []);
+});
+
+test('a request belongs to the repository its address names', () => {
+  assert.ok(requestIsIn(MR, ['git@gitlab-work:group/sub/app.git']));
+  assert.ok(requestIsIn(MR, ['https://gitlab.com/Group/Sub/App']));
+  assert.ok(!requestIsIn(MR, ['git@gitlab.com:group/sub/other-app.git', 'git@gitlab.com:x/myapp.git']));
+  assert.ok(!requestIsIn('https://x.com', ['https://x.com']));
+});

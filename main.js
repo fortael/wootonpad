@@ -55,6 +55,7 @@ const externalEditors = require('./external-editors');
 const { createEditorLauncher } = require('./editor-launcher');
 const sessionHandover = require('./session-handover');
 const { createWorktrees } = require('./worktrees');
+const workLinks = require('./work-links');
 const { turnMark } = require('./turn-changes');
 const { createDesktopArchive, desktopSessionsDir } = require('./desktop-archive');
 const chatAgent = require('./chat-agent');
@@ -673,7 +674,10 @@ const toolCallers = sessionHandover.createToolCallers();
 
 function onSessionHook(payload) {
   toolCallers.note(payload);
+  // What it was told went with the conversation.
+  if (payload.hook_event_name === 'SessionStart' || payload.hook_event_name === 'PostCompact') toldWork.delete(payload.session_id);
   sessionStatus.apply(payload);
+  try { keepOpenedRequests(payload); } catch (err) { log.warn(`[work-links] ${err.message}`); }
 }
 
 function hookServer() {
@@ -886,9 +890,40 @@ ipcMain.on('sdk-dialog-response', (_event, requestId, decision) => {
 // not have to stop and ask, unless Settings say it must.
 function namingTools() {
   const policy = managerToolPolicy();
-  return ['rename_session', 'set_worktree_alias', 'list_worktrees']
+  return wootonMcp.SESSION_TOOLS
     .filter(name => policy[name] === 'auto')
     .map(name => `mcp__wooton__${name}`);
+}
+
+/** The session's own tools, unless the account has the whole set over Buddy MCP. */
+async function sessionServers(account) {
+  if (buddyMcp.status().state === 'on') {
+    try {
+      if (JSON.parse(fs.readFileSync(accountUserConfigPath(account), 'utf8')).mcpServers?.wooton) return undefined;
+    } catch { /* none configured */ }
+  }
+  return { wooton: await wootonMcp.sessionMcpServer(managerToolPolicy()) };
+}
+
+/** Session → the worktree links it was last told about. */
+const toldWork = new Map();
+
+/**
+ * The links of a session's worktree, to go with a prompt: the first time, and
+ * again when they change — another session or the user may have changed them.
+ */
+function workNote(sessionId) {
+  const base = getSetting('global')?.taskBaseUrl;
+  const known = sessionProjectPaths(sessionId).map((folder) => {
+    const tree = worktrees.treeAround(folder);
+    const work = tree && workLinks.workOf(tree, base);
+    return work && (work.tasks.length || work.links.length) ? wootonMcp.workText(tree, work) : '';
+  }).filter(Boolean).join('\n\n');
+  if (known === (toldWork.get(sessionId) || '')) return '';
+  toldWork.set(sessionId, known);
+  if (!known) return 'The worktree has no saved links any more (WootonPad).';
+  return `Links saved in WootonPad for the worktree this session works in, shared by all of its sessions. `
+    + `They are what "the links", "the task" and "the MR" mean here; no need to bring them up unasked.\n${known}`;
 }
 
 function startSdkSessionFor(sessionId, projectPath, isNew, sessionOptions) {
@@ -910,7 +945,8 @@ function startSdkSessionFor(sessionId, projectPath, isNew, sessionOptions) {
     // A group session runs in its own folder with every project it spans
     // mounted alongside — see session-groups.js.
     additionalDirectories: sessionOptions?.additionalDirectories || undefined,
-    mcpServers: sessionOptions?.mcpServers || undefined,
+    mcpServers: sessionOptions?.mcpServers || (() => sessionServers(account)),
+    promptContext: workNote,
     systemPrompt: sessionOptions?.systemPrompt || undefined,
     allowedTools: [...(sessionOptions?.allowedTools || []), ...namingTools()],
     disallowedTools: sessionOptions?.disallowedTools || undefined,
@@ -1293,6 +1329,51 @@ function setWorktreeAlias(folder, alias) {
   const result = worktrees.setAlias(folder, alias);
   if (result.ok) notifyRendererProjectsChanged();
   return result;
+}
+
+/**
+ * Links kept with the branch checked out in a folder — work-links.js. Written
+ * by git itself: its config has a lock and rules for quoting.
+ */
+function setWorkLinks(folder, { add = [], remove = [] } = {}) {
+  const tree = worktrees.treeAround(canonicalProjectPath(String(folder || '').trim()));
+  if (!tree) return { ok: false, error: `Not in a git working tree: ${folder}` };
+  if (!tree.branch) return { ok: false, error: 'No branch is checked out there to keep links with' };
+  const key = `branch.${tree.branch}.${workLinks.LINK_KEY}`;
+  const known = { base: getSetting('global')?.taskBaseUrl, remotes: tree.remotes };
+  const given = add.map(text => workLinks.expandLink(text, known));
+  const bad = given.find(g => g.error);
+  if (bad) return { ok: false, error: bad.error };
+  const wanted = new Set(given.map(g => g.url));
+  try {
+    for (const url of new Set(remove)) {
+      if (tree.links.includes(url)) projectGit(tree.path, ['config', '--local', '--fixed-value', '--unset-all', key, url]);
+    }
+    for (const url of wanted) {
+      if (!tree.links.includes(url)) projectGit(tree.path, ['config', '--local', '--add', key, url]);
+    }
+  } catch (e) {
+    return { ok: false, error: gitError(e) };
+  } finally {
+    worktrees.forget();
+  }
+  notifyRendererProjectsChanged();
+  return { ok: true, tree: worktrees.treeAt(tree.path) };
+}
+
+ipcMain.handle('set-work-links', (_event, folder, change) => setWorkLinks(folder, change));
+
+/** A merge request a session has just opened goes with the branch it is for. */
+function keepOpenedRequests(payload) {
+  if (payload.hook_event_name !== 'PostToolUse') return;
+  for (const url of workLinks.openedRequests(payload)) {
+    const folders = [payload.cwd, ...sessionProjectPaths(payload.session_id)].filter(Boolean);
+    const tree = folders.map(f => worktrees.treeAround(canonicalProjectPath(f)))
+      .find(t => t?.branch && workLinks.requestIsIn(url, t.remotes));
+    if (!tree) continue;
+    const res = setWorkLinks(tree.path, { add: [url] });
+    if (!res.ok) log.warn(`[work-links] could not keep ${url}: ${res.error}`);
+  }
 }
 
 ipcMain.handle('set-worktree-alias', (_event, folder, alias) => setWorktreeAlias(folder, alias));
@@ -2150,7 +2231,10 @@ ipcMain.handle('git-push', (_event, projectPath) => {
     }
     if (!run.ok) return { ok: false, error: run.error };
     // Whatever the server offered to do next, for the button the panel shows.
-    return { ok: true, output: run.output, link: gitPushLinks.bestPushLink(run.output) };
+    const link = gitPushLinks.bestPushLink(run.output);
+    // The branch already has a request: the server names it on every push.
+    if (link?.kind === 'view') setWorkLinks(projectPath, { add: [link.url] });
+    return { ok: true, output: run.output, link };
   } catch (e) {
     return { ok: false, error: e.stderr || e.message };
   }
@@ -3338,6 +3422,14 @@ wootonMcp.configure({
   },
 
   setWorktreeAlias,
+  setWorkLinks,
+
+  /** The tree a folder is in, with the task and the links of its branch. */
+  workContext: (folder) => {
+    const tree = worktrees.treeAround(canonicalProjectPath(String(folder || '').trim()));
+    if (!tree) return { ok: false, error: `Not in a git working tree: ${folder}` };
+    return { ok: true, tree, work: workLinks.workOf(tree, getSetting('global')?.taskBaseUrl) };
+  },
   createWorktree,
   removeWorktree,
 
@@ -5178,6 +5270,9 @@ const SETTING_DEFAULTS = {
   shellProfile: 'auto',
   showAvatars: true,
   commitMessagePrompt: '',
+  // Where a task's number leads: a Jira site or board, or any address with
+  // `{key}` in it — work-links.js.
+  taskBaseUrl: '',
   // 'sdk'  — drive the CLI through the Agent SDK and render the conversation
   //          as structured messages: the chat.
   // 'pty'  — spawn the same CLI in a terminal. Same account, same transcript

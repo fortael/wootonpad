@@ -686,8 +686,48 @@
             </div>
           </div>
 
-        <!-- ══ Git (global only) ══════════════════════════════════ -->
-        <template v-if="tab === 'git' && !isProject">
+        <!-- ══ Integrations (global only) ══════════════════════════════════ -->
+        <template v-if="tab === 'integrations' && !isProject">
+          <div class="settings-section">
+            <div class="settings-section-title">Task tracker</div>
+            <div class="settings-field settings-field--column">
+              <div class="settings-field-info">
+                <span class="settings-label">Jira Address</span>
+                <div class="settings-description">Your Jira site or a board in it. A task number such as DEV-123 in a worktree's label or branch then opens the task from the session's header. For another tracker, write <code>{key}</code> where the number goes.</div>
+              </div>
+              <div class="settings-field-control settings-field-control--full">
+                <input
+                  type="url"
+                  class="settings-input"
+                  v-model="form.taskBaseUrl"
+                  placeholder="https://company.atlassian.net"
+                  spellcheck="false"
+                  autocomplete="off"
+                >
+                <div v-if="form.taskBaseUrl" class="settings-description" style="align-self: flex-start">{{ taskExample ? `DEV-123 opens ${taskExample}` : 'Not a web address' }}</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <div class="settings-section-title">GitLab</div>
+            <div class="settings-field">
+              <div class="settings-field-info">
+                <span class="settings-label">GitLab Token</span>
+                <div class="settings-description">Personal access token for GitLab API (read_api scope). Used for downloading project avatars.</div>
+              </div>
+              <div class="settings-field-control">
+                <input
+                  type="password"
+                  class="settings-input"
+                  v-model="form.gitlabToken"
+                  placeholder="glpat-…"
+                  autocomplete="off"
+                >
+              </div>
+            </div>
+          </div>
+
           <div class="settings-section">
             <div class="settings-section-title">Commit messages</div>
             <div class="settings-field settings-field--column">
@@ -703,26 +743,6 @@
                   rows="5"
                 ></textarea>
                 <button class="settings-reset-btn" @click="form.commitMessagePrompt = ''" v-if="form.commitMessagePrompt">Reset to default</button>
-              </div>
-            </div>
-          </div>
-
-          <!-- ── Integrations ──────────────────────────────────────── -->
-          <div class="settings-section">
-            <div class="settings-section-title">Integrations</div>
-            <div class="settings-field">
-              <div class="settings-field-info">
-                <span class="settings-label">GitLab Token</span>
-                <div class="settings-description">Personal access token for GitLab API (read_api scope). Used for downloading project avatars.</div>
-              </div>
-              <div class="settings-field-control">
-                <input
-                  type="password"
-                  class="settings-input"
-                  v-model="form.gitlabToken"
-                  placeholder="glpat-…"
-                  autocomplete="off"
-                >
               </div>
             </div>
           </div>
@@ -769,6 +789,7 @@ import { store } from '../store.js';
 import { DEFAULT_PROMPTS as BUDDY_PROMPT_DEFAULTS } from '../buddy-suggestions.js';
 import { DESIGNS, designById } from '../buddy-designs.js';
 import { modelName } from '../model-name.js';
+import { taskUrl } from '../../../work-links.js';
 import PixelBuddy from './PixelBuddy.vue';
 import SbSwitch from './SbSwitch.vue';
 import SbButton from './SbButton.vue';
@@ -834,12 +855,12 @@ const scopeLabel = computed(() => (isProject.value
 // ── Tabs ──────────────────────────────────────────────────────────
 //
 // Split by what a setting governs, not by which layer stores it: what the
-// agent is allowed to do and how it starts, what happens around git, and how
+// agent is allowed to do and how it starts, what the app connects to, and how
 // the app looks. Everything a project may override is agent work, so the other
 // two tabs are global-only and a project sees one tab.
 const TABS = [
   { id: 'agent', label: 'Agent', globalOnly: false },
-  { id: 'git', label: 'Git', globalOnly: true },
+  { id: 'integrations', label: 'Integrations', globalOnly: true },
   { id: 'assistant', label: 'Buddy', globalOnly: true },
   { id: 'notifications', label: 'Notifications', globalOnly: true },
   { id: 'appearance', label: 'Appearance', globalOnly: true },
@@ -931,6 +952,7 @@ const form = reactive({
   terminalLineHeight: 1.25,
   commitMessagePrompt: '',
   gitlabToken: '',
+  taskBaseUrl: '',
   summaryLanguage: '',
   managerChatPrompt: '',
   managerChatStyle: '',
@@ -938,6 +960,9 @@ const form = reactive({
   mcpTools: {},
   buddyDesign: 'classic',
 });
+
+/** Where a number would lead, to check the address by eye. */
+const taskExample = computed(() => taskUrl('DEV-123', form.taskBaseUrl));
 
 const mascotAbout = computed(() => designById(form.buddyDesign).about);
 
@@ -1071,6 +1096,7 @@ async function loadSettings() {
     form.terminalLineHeight = current.terminalLineHeight ?? METRIC_DEFAULTS.terminalLineHeight;
     form.commitMessagePrompt = current.commitMessagePrompt || COMMIT_MSG_PROMPT_DEFAULT;
     form.gitlabToken = current.gitlabToken || '';
+    form.taskBaseUrl = current.taskBaseUrl || '';
     form.summaryLanguage = current.summaryLanguage || '';
     managerChatDefault.value = (await window.api.managerChatDefaultPrompt?.().catch(() => '')) || '';
     form.managerChatPrompt = current.managerChatPrompt || managerChatDefault.value;
@@ -1141,6 +1167,7 @@ async function save() {
       terminalLineHeight: Number(form.terminalLineHeight) || METRIC_DEFAULTS.terminalLineHeight,
       commitMessagePrompt: form.commitMessagePrompt === COMMIT_MSG_PROMPT_DEFAULT ? '' : (form.commitMessagePrompt || ''),
       gitlabToken: form.gitlabToken || '',
+      taskBaseUrl: form.taskBaseUrl.trim(),
       summaryLanguage: form.summaryLanguage || '',
       managerChatPrompt: storedManagerPrompt(),
       managerChatStyle: storedManagerStyle(),
@@ -1165,6 +1192,7 @@ async function save() {
     window._setShowAvatars?.(settings.showAvatars);
     window._setReduceMotion?.(settings.reduceMotion);
     window._setUnreadCounters?.(settings.unreadCounters);
+    window._setTaskBaseUrl?.(settings.taskBaseUrl);
     window._setBuddyPrompts?.(settings.buddyPrompts);
     window._setBuddyDesign?.(settings.buddyDesign);
     if (window.TERMINAL_FONTS?.[settings.monoFont]) {

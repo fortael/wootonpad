@@ -506,6 +506,8 @@
            open in the same editor the Plans tab uses. -->
       <template v-else-if="tab === 'todos'">
         <div class="sbx-sidepanel__pane">
+          <WorkLinks :project-path="projectPath" />
+
           <div class="sbx-sidepanel__seclabel">
             Notes
             <button
@@ -715,6 +717,7 @@ import EditorPicker from './EditorPicker.vue';
 import { tabsFor, panelTab, setSidePanelTab } from '../side-panel-tabs.js';
 import ProjectAvatar from './ProjectAvatar.vue';
 import DueChip from './DueChip.vue';
+import WorkLinks from './WorkLinks.vue';
 import TodoProgress from './TodoProgress.vue';
 import NoteMetaBar from './NoteMetaBar.vue';
 import ModSurface from './ModSurface.vue';

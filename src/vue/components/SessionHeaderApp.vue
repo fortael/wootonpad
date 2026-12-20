@@ -38,13 +38,24 @@
 
         <span v-if="subtitle" class="sbx-sesshead__ai" :title="subtitle">{{ subtitle }}</span>
 
-        <!-- Which working tree this is and what it is for — only where the
-             project has more than one. -->
+        <!-- Which working tree this is and what it is for, with its task and
+             merge requests a click away. Left out when there is neither
+             anything to tell apart nor anything to open. -->
         <span v-if="tree" class="sbx-sesshead__tree" :title="session.projectPath">
           <SbIcon name="git-branch" :size="11" tone="muted" />
-          <span class="sbx-sesshead__treename">{{ treeName(tree) }}</span>
-          <span v-if="treeBranch(tree)">{{ treeBranch(tree) }}</span>
-          <span v-if="tree.tree.alias" class="sbx-sesshead__treelabel">{{ tree.tree.alias }}</span>
+          <TaskText class="sbx-sesshead__treename" :text="treeName(tree)" :urls="taskUrls" />
+          <TaskText v-if="treeBranch(tree)" :text="treeBranch(tree)" :urls="taskUrls" />
+          <TaskText v-if="tree.tree.alias" class="sbx-sesshead__treelabel" :text="tree.tree.alias" :urls="taskUrls" />
+          <span v-if="chips.length" class="sbx-sesshead__links">
+            <a
+              v-for="link in chips"
+              :key="link.url"
+              class="sbx-worklink"
+              :href="link.url"
+              :data-tooltip="link.url"
+              @click.prevent="openLink(link.url)"
+            ><SbIcon v-if="link.kind === 'request'" name="git-pull-request" :size="11" />{{ link.label }}</a>
+          </span>
         </span>
       </div>
     </div>
@@ -109,6 +120,8 @@ import ProjectAvatar from './ProjectAvatar.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import SessionMenu from './SessionMenu.vue';
 import SbIcon from './SbIcon.vue';
+import TaskText from './TaskText.vue';
+import { workOf, taskKeys, taskUrl } from '../../../work-links.js';
 import { treeName, treeBranch } from '../worktrees.js';
 import { sessionTitle, sessionSubtitle, sessionFirstPrompt, titlePending } from '../session-title.js';
 import { tick, fastTick } from '../time-tick.js';
@@ -116,13 +129,33 @@ import { tick, fastTick } from '../time-tick.js';
 const session = computed(() => store.headerSession);
 const sessionId = computed(() => session.value?.sessionId);
 
-/** The session's working tree, when its project has several. */
+/** The session's working tree, when there is something to say about it. */
 const tree = computed(() => {
   const path = session.value?.projectPath;
   const own = path && store.allProjects.find(p => p.projectPath === path);
   if (!own?.tree) return null;
-  return own.worktreeOf || store.allProjects.some(p => p.worktreeOf === path) ? own : null;
+  const { tasks, links } = workOf(own.tree, store.taskBaseUrl);
+  const told = own.tree.alias || links.length || tasks.some(t => t.url);
+  return told || own.worktreeOf || store.allProjects.some(p => p.worktreeOf === path) ? own : null;
 });
+
+const work = computed(() => workOf(tree.value?.tree, store.taskBaseUrl));
+/** Number → address, for every number the line shows. */
+const taskUrls = computed(() => {
+  const t = tree.value;
+  if (!t) return {};
+  const saved = work.value.links.filter(l => l.kind === 'task');
+  return Object.fromEntries(taskKeys([treeName(t), t.tree.branch, t.tree.alias].join(' '))
+    .map(key => [key, saved.find(l => l.label === key)?.url || taskUrl(key, store.taskBaseUrl)]));
+});
+/** The links the line does not carry already: a task can be in its text. */
+const chips = computed(() => {
+  const t = tree.value;
+  const said = t ? taskKeys([treeName(t), treeBranch(t), t.tree.alias].join(' ')) : [];
+  return work.value.links.filter(l => l.kind !== 'task' || !said.includes(l.label));
+});
+
+function openLink(url) { window.api?.openExternal?.(url); }
 
 // On the root: the chat and the side panel are placed against the header's height.
 watch(() => !!tree.value, (on) => {

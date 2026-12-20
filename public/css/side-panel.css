@@ -750,6 +750,50 @@
 }
 .sbx-sidepanel__linkbtn:hover { color: var(--text-primary); }
 
+/* What the tree is for, above its notes — WorkLinks.vue. */
+.sbx-work { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-3); }
+.sbx-work__label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-xs);
+  text-align: left;
+  cursor: pointer;
+}
+.sbx-work__label .is-empty { color: var(--text-tertiary); }
+.sbx-work__label .sb-icon { flex: none; opacity: 0; }
+.sbx-work__label:hover .sb-icon,
+.sbx-work__label:focus-visible .sb-icon { opacity: 1; }
+.sbx-work__row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--text-xs); }
+.sbx-work__row > .sb-icon { flex: none; }
+.sbx-work__note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+}
+.sbx-work__drop {
+  flex: none;
+  display: inline-flex;
+  padding: 3px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+}
+.sbx-work__drop:hover { background: var(--border-subtle); }
+.sbx-work__input { width: 100%; }
+.sbx-work__error { margin: 0; color: var(--text-danger, var(--red-500)); font-size: var(--text-2xs); }
+
 .sbx-todo {
   display: flex;
   flex-direction: column;

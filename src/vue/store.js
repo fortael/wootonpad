@@ -63,6 +63,8 @@ export const store = reactive({
   theme: 'dark',                 // 'dark' | 'light' — mirrored onto <html data-theme>
   // Board cards fly between columns unless this, or the OS setting, says no.
   reduceMotion: false,
+  // Where a task's number leads — work-links.js.
+  taskBaseUrl: '',
   // Unread counters — see unread.js. Off unless the setting is on.
   unreadCounters: false,
   // sessionId → how many of its messages from Claude were on screen last time.

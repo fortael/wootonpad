@@ -164,6 +164,16 @@
 }
 .sbx-sesshead__tree > span + span::before { content: '·'; margin-right: var(--space-2); color: var(--text-disabled); }
 .sbx-sesshead__treename { color: var(--text-secondary); font-weight: var(--weight-medium); }
+.sbx-sesshead__links { display: inline-flex; gap: var(--space-2); flex: none; }
+.sbx-worklink {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--text-link, var(--blue-500));
+  text-decoration: none;
+  cursor: pointer;
+}
+.sbx-worklink:hover { text-decoration: underline; }
 .sbx-sesshead__treelabel { min-width: 0; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; }
 
 /* ─── Right-hand control cluster ────────────────────────────────── */

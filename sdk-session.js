@@ -155,7 +155,9 @@ function isPromptContent(content) {
  * @param {string} [opts.permissionMode]
  * @param {string} [opts.model]
  * @param {string[]} [opts.additionalDirectories]  extra working roots
- * @param {Record<string,object>} [opts.mcpServers]
+ * @param {Record<string,object>|(() => Promise<Record<string,object>>)} [opts.mcpServers]
+ * @param {(sessionId: string) => string} [opts.promptContext]
+ *   something for the model to know along with the prompt just sent, or ''
  * @param {object|string} [opts.systemPrompt]
  * @param {string[]} [opts.allowedTools]
  * @param {string[]} [opts.disallowedTools]
@@ -202,6 +204,11 @@ async function startSdkSession(sessionId, opts) {
   } catch (err) {
     sessions.delete(sessionId);
     return { ok: false, error: `Could not load the Agent SDK: ${err.message}` };
+  }
+  let mcpServers = opts.mcpServers;
+  if (typeof mcpServers === 'function') {
+    // Extra tools are no reason for a session not to start.
+    mcpServers = await mcpServers().catch((err) => { log.error(`[sdk] MCP servers: ${err.message}`); });
   }
   if (entry.exited) return { ok: false, error: 'Session stopped before it started' };
 
@@ -264,7 +271,7 @@ async function startSdkSession(sessionId, opts) {
   // In-process MCP servers. The manager chat's toolset arrives this way rather
   // than as a spawned server: it calls straight into this process, so there is
   // no socket, no second copy of the session cache and no lifetime to manage.
-  if (opts.mcpServers) options.mcpServers = opts.mcpServers;
+  if (mcpServers) options.mcpServers = mcpServers;
   // `systemPrompt` replaces the CLI's own preset unless it says otherwise —
   // callers pass the `{ type: 'preset', append }` shape when they mean to add.
   if (opts.systemPrompt) options.systemPrompt = opts.systemPrompt;
@@ -349,6 +356,12 @@ async function startSdkSession(sessionId, opts) {
                 },
               };
             }
+          }
+          if (event === 'UserPromptSubmit' && opts.promptContext) {
+            let context = '';
+            try { context = opts.promptContext(entry.realSessionId); }
+            catch (err) { log.error(`[sdk] prompt context: ${err.message}`); }
+            if (context) return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: context } };
           }
           return {};   // no decision — observe only
         }],

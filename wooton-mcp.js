@@ -105,6 +105,18 @@ const projectRef = (p) => `@project:${p}`;
 // read a POSIX path with Windows rules.
 const baseName = (p) => String(p || '').split('/').filter(Boolean).pop() || String(p || '');
 
+/** A tree's work — work-links.js — in lines. */
+function workText(tree, work) {
+  const lines = [`${projectRef(tree.path)} — ${tree.branch ? `branch ${tree.branch}` : 'no branch checked out'}${tree.alias ? ` · label ${quoted(tree.alias)}` : ''}`];
+  for (const t of work.tasks) lines.push(`task ${t.key}${t.url ? ` ${t.url}` : ''}`);
+  const requests = work.links.filter(l => l.kind === 'request');
+  for (const l of requests) lines.push(`merge request ${l.label} ${l.url}`);
+  for (const l of work.links) if (l.kind === 'link') lines.push(`link ${l.url}`);
+  if (!work.tasks.length) lines.push('no task known');
+  if (!requests.length) lines.push('no merge requests saved');
+  return lines.join('\n');
+}
+
 function toMs(value) {
   if (!value) return null;
   const ms = typeof value === 'number' ? value : Date.parse(value);
@@ -485,8 +497,21 @@ const SPECS = [
       return trees.map((t) => {
         const bits = [t.linked ? 'linked' : 'main', t.branch ? `branch ${t.branch}` : 'no branch'];
         if (t.alias) bits.push(`label ${quoted(t.alias)}`);
+        if (t.links?.length) bits.push(t.links.join(' '));
         return [`${projectRef(t.path)} — ${bits.join(' · ')}`, ...t.sessions.map(s => `  ${sessionLine(s)}`)].join('\n');
       }).join('\n');
+    },
+  },
+
+  {
+    name: 'work_context',
+    description: 'The links attached to this git worktree — Jira tasks, GitLab merge requests, GitHub pull requests — with its branch and label. Shared by every session in the worktree and kept between them. Start here when the user asks what links are here, or about "the task", "the MR" or their status without naming one, then check each with glab, gh or the tracker\'s tools.',
+    schema: {
+      path: z.string().optional().describe('Absolute path of the tree. Omit for the one this session was started in.'),
+    },
+    async handler({ path }, extra) {
+      const { tree, work } = ok(dep('workContext')(await targetFolder(path, extra)), 'work_context');
+      return workText(tree, work);
     },
   },
 
@@ -751,6 +776,23 @@ const SPECS = [
   },
 
   {
+    name: 'link_work',
+    description: 'Attach links to this git worktree, or take them off: its Jira tasks, its merge requests. They show in the session\'s header, and every session in the worktree gets them from work_context. Call it when the user names the task or its request, or a request is opened; one opened with glab or gh is saved by itself. A branch can have several.',
+    schema: {
+      add: z.array(z.string()).optional().describe('Web addresses to save. A task\'s number (DEV-123) or a request\'s in this repository (!42) will do too.'),
+      remove: z.array(z.string()).optional().describe('Saved addresses to drop, as work_context gives them.'),
+      path: z.string().optional().describe('Absolute path of the tree the branch is checked out in. Omit for the one this session was started in; give it when the work is in another tree.'),
+    },
+    async handler({ add, remove, path }, extra) {
+      if (!add?.length && !remove?.length) throw new Error('nothing to add or remove');
+      const folder = await targetFolder(path, extra);
+      ok(dep('setWorkLinks')(folder, { add: add || [], remove: remove || [] }), 'link_work');
+      const { tree, work } = ok(dep('workContext')(folder), 'link_work');
+      return workText(tree, work);
+    },
+  },
+
+  {
     name: 'move_session_to_group',
     description: 'Carry a session on as a group session over several repositories, with its whole conversation. Use it when work that began in one project turns out to need others — the user says so, or the task does. Leave sessionId out for the session you are working in. The old session is archived; a new one opens in the group\'s folder with the history and your prompt, and goes on by itself. When you move your own session this is your last step: end the turn right after and leave the work to the new one.',
     schema: {
@@ -987,7 +1029,7 @@ const TOOL_NAMES = SPECS.map(s => s.name);
 const READ_ONLY_TOOLS = new Set([
   'list_projects', 'list_sessions', 'read_session', 'read_sessions', 'peek_active_sessions', 'search_sessions',
   'list_groups', 'git_status', 'unpushed_work', 'account_limits', 'list_todos', 'todo_agenda',
-  'list_project_files', 'read_project_file', 'list_containers', 'list_worktrees',
+  'list_project_files', 'read_project_file', 'list_containers', 'list_worktrees', 'work_context',
 ]);
 
 /** One parameter row, from the JSON Schema zod derives for a tool's input. */
@@ -1100,6 +1142,10 @@ rename_session titles the session you are in, and move_session_to_group carries
 it on over several repositories; set_worktree_alias names the git working tree
 you are in. None of them needs an id.
 
+A worktree has links of its own — Jira tasks, merge requests. When the user says
+"the links", "the task" or "the MR" of this worktree, they mean these:
+work_context reads them, link_work saves and removes them.
+
 Sessions are written @session:<uuid> and projects @project:<absolute path>;
 pass the bare uuid or path to a tool. A session you start works on its own in
 the app — check on it with read_session rather than waiting. Archived sessions
@@ -1137,7 +1183,40 @@ function externalMcpServer(policy, confirm) {
   return server;
 }
 
+// What a session needs for its own place of work. Every session gets these; the
+// rest — other sessions, starting agents — only with Buddy MCP.
+const SESSION_TOOLS = ['work_context', 'link_work', 'set_worktree_alias', 'list_worktrees', 'rename_session'];
+
+const SESSION_INSTRUCTIONS = `WootonPad, the app this session runs in, keeps links with a git worktree: its
+Jira tasks and its merge or pull requests. When the user says "the links", "the
+task" or "the MR" of this worktree, they mean these: work_context reads them,
+link_work saves and removes them. Save the ones the user gives you and the ones
+you open. set_worktree_alias labels the worktree, rename_session titles this
+session.`;
+
+/**
+ * The session's own tools, in process: there without a switch to turn on.
+ * @param {Record<string, 'auto'|'ask'|'off'>} policy  one that asks is left to
+ *   the ordinary permission dialog
+ */
+async function sessionMcpServer(policy) {
+  const { createSdkMcpServer, tool } = await sdk();
+  return createSdkMcpServer({
+    name: 'wooton',
+    version: '1.0.0',
+    instructions: SESSION_INSTRUCTIONS,
+    // Five small ones. Behind tool search a question about "the links" never
+    // got as far as looking for them.
+    alwaysLoad: true,
+    tools: SPECS.filter(s => SESSION_TOOLS.includes(s.name) && policy[s.name] !== 'off')
+      .map(spec => tool(spec.name, spec.description, spec.schema, guarded(spec.name, spec.handler))),
+  });
+}
+
 module.exports = {
+  SESSION_TOOLS,
+  sessionMcpServer,
+  workText,
   DESCRIPTION,
   configure,
   wootonMcpServer,
