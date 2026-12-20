@@ -5797,9 +5797,10 @@ ipcMain.on('terminal-input', (_event, sessionId, data) => {
 // channel, and a session that is not SDK-backed would hand the array straight
 // to `pty.write`. Request-response rather than fire-and-forget, because a
 // prompt carrying an attachment has ways to be refused that typing does not.
-ipcMain.handle('sdk-send-prompt', (_event, sessionId, content) => {
-  return sdkSession.sendSdkInput(sessionId, content);
+ipcMain.handle('sdk-send-prompt', (_event, sessionId, content, uuid) => {
+  return sdkSession.sendSdkInput(sessionId, content, uuid);
 });
+ipcMain.handle('sdk-queued-prompts', (_event, sessionId) => sdkSession.queuedSdkInput(sessionId));
 
 // --- IPC: sdk-interrupt ---
 // The Escape key of an SDK session: stops the turn, keeps the session.

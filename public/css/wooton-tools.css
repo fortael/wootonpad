@@ -55,6 +55,11 @@
   --wtool-accent: var(--chat-accent-2, #ec6fb0);
 }
 
+/* A service outside the app, in its own colour — see mcp-tools.js. Before the
+   red below, which a delete and a failure still are. */
+.sbx-wtool--service { --wtool-accent: var(--service); }
+.sbx-wtool--service::before { background: var(--wtool-accent); }
+
 /* A failed write is red, and so is a delete — the edge too, not a gradient
    into pink. */
 .sbx-wtool--danger,
@@ -126,6 +131,56 @@
   font-weight: var(--weight-semibold);
   white-space: nowrap;
 }
+
+/* Whose tool it is. Buddy's chat is nothing but Buddy's, so there it is left out. */
+.sbx-wtool__origin {
+  flex: none;
+  color: var(--wtool-accent);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.sbx-chatview .sbx-wtool__origin { display: none; }
+
+.sbx-wtool__head.is-openable { cursor: pointer; }
+
+.sbx-wtool__open {
+  flex: none;
+  display: inline-flex;
+  padding: 2px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--text-disabled);
+  cursor: pointer;
+}
+
+.sbx-wtool__open .sb-icon {
+  display: block;
+  transform: rotate(-90deg);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.sbx-wtool__open[aria-expanded="true"] .sb-icon { transform: none; }
+.sbx-wtool__head:hover .sbx-wtool__open { color: var(--text-primary); }
+
+/* The call as it was made: the tool's real name and its arguments. */
+.sbx-wtool__call {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding-left: calc(20px + var(--space-2));
+}
+
+.sbx-wtool__callname {
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  overflow-wrap: anywhere;
+}
+
+.sbx-wtool__call .sbx-wtool__lines { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .sbx-wtool__detail {
   flex: 1 1 auto;

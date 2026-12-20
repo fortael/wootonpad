@@ -186,6 +186,8 @@ async function startSdkSession(sessionId, opts) {
     inputs,
     // Ids of the prompts sent from here, to know their echoes by.
     sent: new Set(),
+    // Those still waiting for their turn: uuid → content.
+    queued: new Map(),
     abort,
     exited: false,
     startedAt: Date.now(),
@@ -453,6 +455,10 @@ function route(entry, message, opts) {
 
   if (message.type === 'system' && message.subtype === 'bridge_state') noteRemoteState(entry, message);
 
+  // Out of the queue: the CLI says so, or echoes the prompt as it begins.
+  if (message.type === 'command_lifecycle' && message.state !== 'queued') entry.queued.delete(message.command_uuid);
+  if (message.type === 'user' && message.isReplay) entry.queued.delete(message.uuid);
+
   if (isOwnEcho(entry, message)) return;
   opts.onMessage?.(entry.realSessionId, message);
 }
@@ -462,15 +468,23 @@ function route(entry, message, opts) {
  *
  * @param {string} sessionId
  * @param {string | Array<object>} content  text, or Messages API content blocks
+ * @param {string} [uuid]  the caller's id for it, to follow it through the queue
+ * @returns {{ ok: boolean, gone?: boolean, error?: string }} `gone` when there
+ *   is no process, which starting the session again would put right
  */
-function sendSdkInput(sessionId, content) {
+function sendSdkInput(sessionId, content, uuid = randomUUID()) {
   const entry = find(sessionId);
-  if (!entry || entry.exited) return { ok: false, error: 'No such session' };
+  if (!entry || entry.exited) return { ok: false, gone: true, error: 'The session is not running' };
   if (!isPromptContent(content)) return { ok: false, error: 'Empty input' };
-  const message = { ...userMessage(content), uuid: randomUUID() };
-  entry.sent.add(message.uuid);
-  entry.inputs.push(message);
+  entry.sent.add(uuid);
+  entry.queued.set(uuid, content);
+  entry.inputs.push({ ...userMessage(content), uuid });
   return { ok: true };
+}
+
+/** Prompts accepted and not begun, for a chat opened while they wait. */
+function queuedSdkInput(sessionId) {
+  return [...(find(sessionId)?.queued || [])].map(([uuid, content]) => ({ uuid, content }));
 }
 
 /** Stop the current turn without ending the session — the Escape key. */
@@ -720,6 +734,7 @@ module.exports = {
   setSdkRemote,
   sdkModRequest,
   sendSdkInput,
+  queuedSdkInput,
   interruptSdkSession,
   setSdkPermissionMode,
   stopSdkSession,

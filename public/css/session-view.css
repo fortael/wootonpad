@@ -1045,6 +1045,14 @@
 }
 
 /* The user's own messages are a bubble on the right, so their caption is too. */
+/* On a prompt sent while a turn runs, until the CLI takes it up. */
+.sbx-queued {
+  display: block;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  text-align: right;
+}
+
 .jsonl-user .jsonl-when {
   text-align: right;
 }

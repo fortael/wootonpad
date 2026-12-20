@@ -20,6 +20,7 @@ import {
 import {
   isMemoryCall, describeMemoryCall, memoryReadText, memoryCallLines,
 } from './memory-tools.js';
+import { isServiceTool, describeMcpCall, describeToolNames, readableResult } from './mcp-tools.js';
 import { LUCIDE } from './lucide-icons.js';
 
 // ── Helpers ───────────────────────────────────────────────────────
@@ -166,6 +167,13 @@ function onRendererClick(event) {
   const wtoolMore = target.closest('.sbx-wtool__more');
   if (wtoolMore) {
     expandWootonSubjects(wtoolMore);
+    return;
+  }
+
+  // A card's header, or the chevron on it: the call behind the words.
+  const cardHead = target.closest('.sbx-wtool__head.is-openable');
+  if (cardHead) {
+    toggleCardCall(cardHead.parentElement);
     return;
   }
 
@@ -673,7 +681,7 @@ const WTOOL_FOLD_LINES = 6;
 /** Fewer subjects than this are their own tally — the chips already say it. */
 const WTOOL_TALLY_FROM = 3;
 /** The header's right-hand run, in order. */
-const WTOOL_TAIL = ['sbx-wtool__tally', 'sbx-wtool__took', 'sbx-wtool__status'];
+const WTOOL_TAIL = ['sbx-wtool__tally', 'sbx-wtool__took', 'sbx-wtool__status', 'sbx-wtool__open'];
 
 function wtoolPart(tag, className, text) {
   const el = document.createElement(tag);
@@ -866,7 +874,7 @@ function setWootonStatus(card, state, reason) {
  * something else. Longer than a glance is folded behind a toggle; a failure
  * never is, because the reason is the whole point of it.
  */
-function renderWootonResult(card, text, summary) {
+function renderWootonResult(card, text, summary, foldFrom = WTOOL_FOLD_LINES) {
   card.querySelector(':scope > .sbx-wtool__result')?.remove();
   const body = String(text || '').replace(/^\s*\n/, '').replace(/\s+$/, '');
   if (!body) return;
@@ -878,7 +886,7 @@ function renderWootonResult(card, text, summary) {
   }
   decorateMentions(lines, ABSOLUTE_KINDS);
 
-  if (!summary.isError && summary.lines > WTOOL_FOLD_LINES) {
+  if (!summary.isError && summary.lines > foldFrom) {
     const toggle = wtoolPart('button', 'sbx-wtool__toggle');
     toggle.type = 'button';
     toggle.dataset.lines = String(summary.lines);
@@ -903,6 +911,83 @@ function toggleWootonResult(button) {
   button.setAttribute('aria-expanded', String(opening));
   const label = button.querySelector('.sbx-wtool__toggle-label');
   if (label) label.textContent = opening ? 'Hide result' : `Show result (${button.dataset.lines} lines)`;
+}
+
+// ── The call behind a card ────────────────────────────────────────
+//
+// A card says what was done in words; a click on its header shows the call as
+// it was made — the tool's real name and everything it was given.
+
+/** @type {WeakMap<HTMLElement, { name: string, input: unknown }>} */
+const cardCalls = new WeakMap();
+
+/** Who the card's tool belongs to, and the header as the way to the call. */
+function openableHead(card, block, origin) {
+  const head = wtoolHead(card);
+  head.insertBefore(wtoolPart('span', 'sbx-wtool__origin', origin), head.querySelector('.sbx-wtool__verb'));
+  const button = wtoolPart('button', 'sbx-wtool__open');
+  button.type = 'button';
+  button.title = 'Show the call';
+  button.setAttribute('aria-label', 'Show the call');
+  button.setAttribute('aria-expanded', 'false');
+  button.appendChild(makeIcon('chevron-down', 12));
+  head.appendChild(button);
+  head.classList.add('is-openable');
+  cardCalls.set(card, { name: block.name, input: block.input });
+}
+
+function toggleCardCall(card) {
+  const call = cardCalls.get(card);
+  if (!call) return;
+  const shown = card.querySelector(':scope > .sbx-wtool__call');
+  wtoolHead(card).querySelector('.sbx-wtool__open')?.setAttribute('aria-expanded', String(!shown));
+  if (shown) { shown.remove(); return; }
+  const section = wtoolPart('div', 'sbx-wtool__call');
+  const input = Object.keys(call.input || {}).length ? JSON.stringify(call.input, null, 2) : 'No arguments';
+  section.append(
+    wtoolPart('div', 'sbx-wtool__callname', call.name),
+    wtoolPart('pre', 'sbx-wtool__lines', input),
+  );
+  wtoolHead(card).after(section);
+}
+
+/**
+ * A call to a service people know — Slack, Gmail, Jira — as a card in the
+ * shape of Buddy's: whose it is, what was done, to what. See mcp-tools.js.
+ */
+function renderServiceCard(block, opts = {}) {
+  const call = describeMcpCall(block.name, block.input);
+  const el = document.createElement('div');
+  el.className = `sbx-wtool sbx-wtool--service sbx-wtool--${call.kind} jsonl-tool-block`;
+  el.style.setProperty('--service', call.color);
+  el.dataset.wtool = 'service';
+  el.dataset.keepOpen = '1';
+  if (block.id) el.dataset.toolUseId = block.id;
+
+  const head = wtoolPart('div', 'sbx-wtool__head');
+  const badge = wtoolPart('span', 'sbx-wtool__icon');
+  badge.appendChild(makeIcon(call.icon, 13));
+  head.append(badge, wtoolPart('span', 'sbx-wtool__verb', call.verb));
+  const detail = opts.orphan ? 'answer to a call above' : call.detail;
+  if (detail) {
+    const detailEl = wtoolPart('span', 'sbx-wtool__detail', detail);
+    detailEl.title = detail;
+    head.appendChild(detailEl);
+  }
+  el.appendChild(head);
+  openableHead(el, block, call.label);
+  setWootonStatus(el, 'running');
+  return el;
+}
+
+/** Its answer: folded past a line, because a service answers with a page of JSON. */
+function applyServiceResult(card, data) {
+  const { content, isError } = unwrapResult(data);
+  const text = readableResult(wootonResultText(content));
+  const lines = text.split('\n').filter(row => row.trim());
+  renderWootonResult(card, text, { isError, lines: lines.length }, 1);
+  setWootonStatus(card, isError ? 'error' : 'done', isError ? (lines[0] || '').slice(0, 120) : '');
+  return isError;
 }
 
 /**
@@ -937,6 +1022,8 @@ function renderWootonCard(block, opts = {}) {
     head.appendChild(detailEl);
   }
   el.appendChild(head);
+  // In Buddy's own chat that goes without saying, and the stylesheet drops it.
+  openableHead(el, block, 'Buddy');
 
   setWootonStatus(el, 'running');
   addWootonSubjects(el, call.projects, call.sessions);
@@ -1043,13 +1130,14 @@ function applyMemoryResult(card, data) {
   return isError;
 }
 
-/** One of the app's own tool calls, or a memory call — whichever card it is. */
+/** A call that is drawn as a card: Buddy's tools, a known service's, memory. */
 function isCardCall(name, input) {
-  return isWootonTool(name) || isMemoryCall(name, input);
+  return isWootonTool(name) || isServiceTool(name) || isMemoryCall(name, input);
 }
 
 function renderCallCard(block, opts) {
-  return isMemoryCall(block.name, block.input) ? renderMemoryCard(block) : renderWootonCard(block, opts);
+  if (isMemoryCall(block.name, block.input)) return renderMemoryCard(block);
+  return isWootonTool(block.name) ? renderWootonCard(block, opts) : renderServiceCard(block, opts);
 }
 
 /** A card as its own transcript entry, marked so a run of them can sit closer. */
@@ -1415,9 +1503,12 @@ const toolRenderers = {
   ToolSearch(input) {
     const query = String(input.query || '');
     const select = query.startsWith('select:');
-    const summary = '<code>' + escHtml(select ? query.slice(7) : query) + '</code>'
-      + (select ? ' <span class="jsonl-tool-detail">by name</span>' : '');
-    return toolBlock(WEB_COLOR, 'Tools', summary, null);
+    if (!select) return toolBlock(WEB_COLOR, 'Tools', '<code>' + escHtml(query) + '</code>', null);
+    // The names themselves are what the row opens to.
+    const names = query.slice(7);
+    return toolBlock(WEB_COLOR, 'Loaded tools',
+      '<span class="jsonl-tool-detail">' + escHtml(describeToolNames(names)) + '</span>',
+      makeInlineContent('jsonl-tool-result', names.split(',').map(s => s.trim()).join('\n')));
   },
 };
 
@@ -1469,6 +1560,13 @@ function renderToolUse(block) {
   }
   if (input.action) {
     try { return renderMcpAction(name, input, block); } catch {}
+  }
+  // A server nobody here has heard of still has a name and a verb.
+  const mcp = describeMcpCall(name, input);
+  if (mcp) {
+    return toolBlock('#8888a0', mcp.label,
+      escHtml(mcp.verb) + (mcp.detail ? ' <span class="jsonl-tool-detail">' + escHtml(mcp.detail) + '</span>' : ''),
+      makeCollapsible('jsonl-tool-result', name, input, true));
   }
   return toolBlock('#8888a0', name, '', makeCollapsible('jsonl-tool-result', 'Input', input, true));
 }
@@ -1878,6 +1976,7 @@ function markToolWeight(toolEl, content) {
 function applyToolResult(toolEl, data) {
   // A WootonPad tool card draws its answer itself — subjects, rows and pip.
   if (toolEl?.dataset?.wtool === 'memory') return applyMemoryResult(toolEl, data);
+  if (toolEl?.dataset?.wtool === 'service') return applyServiceResult(toolEl, data);
   if (toolEl?.dataset?.wtool) return applyWootonResult(toolEl, data);
   const { content, isError } = unwrapResult(data);
   withToolContent(toolEl, (body) => renderToolResult(content, body));
@@ -1983,11 +2082,11 @@ function renderOrphanResult(content, opts = {}) {
 
   // An answer to one of WootonPad's own tools is still its card: what the
   // answer names becomes the subjects, and the call's input is what is missing.
-  if (isWootonTool(name)) {
-    const card = renderWootonCard({ name, input: {} }, { orphan: true });
+  if (isWootonTool(name) || isServiceTool(name)) {
+    const card = renderCallCard({ name, input: {} }, { orphan: true });
     card.classList.add('is-orphan');
     const payload = { content, isError: !!opts.isError };
-    applyWootonResult(card, payload);
+    applyToolResult(card, payload);
     if (opts.toolUseId) card.dataset.orphanFor = opts.toolUseId;
     if (opts.isError) card.dataset.orphanError = '1';
     orphanPayloads.set(card, payload);

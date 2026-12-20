@@ -223,7 +223,8 @@ contextBridge.exposeInMainWorld('api', {
   // A whole prompt for an SDK session. `content` is a string, or the Messages
   // API content blocks a prompt with a pasted image needs — see
   // composer-attachments.js. `sendInput` above stays the PTY's channel.
-  sdkSendPrompt: (sessionId, content) => ipcRenderer.invoke('sdk-send-prompt', sessionId, content),
+  sdkSendPrompt: (sessionId, content, uuid) => ipcRenderer.invoke('sdk-send-prompt', sessionId, content, uuid),
+  sdkQueuedPrompts: (sessionId) => ipcRenderer.invoke('sdk-queued-prompts', sessionId),
   sdkInterrupt: (sessionId) => ipcRenderer.invoke('sdk-interrupt', sessionId),
   sdkSetPermissionMode: (sessionId, mode) => ipcRenderer.invoke('sdk-set-permission-mode', sessionId, mode),
   sdkCommands: (sessionId) => ipcRenderer.invoke('sdk-commands', sessionId),

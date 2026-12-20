@@ -295,6 +295,7 @@ import { promptButtons } from '../buddy-suggestions.js';
 import { openSidePanelFile } from '../side-panel-tabs.js';
 import { lastPromptAt } from '../turn-start.js';
 import ModSurface from './ModSurface.vue';
+import { mcpActivity } from '../mcp-tools.js';
 import PlanCard from './PlanCard.vue';
 import RemoteControl from './RemoteControl.vue';
 import { draftText, setDraftText, draftFiles, setDraftFiles, isStrayTyping } from '../drafts.js';
@@ -1027,6 +1028,9 @@ function handle(message) {
   // Nothing below this writes anywhere but the transcript, and building the
   // nodes is the expensive half — so a view with no transcript to write into
   // stops here rather than after the work is already done.
+  if (message?.type === 'command_lifecycle' && message.state !== 'queued') {
+    settleQueued(message.command_uuid, message.state === 'cancelled' ? 'Cancelled' : '');
+  }
   // The CLI reports this only once a check has kept the call waiting a while.
   if (message?.subtype === 'permission_check_status') {
     activity.value = message.status === 'checking' ? 'Checking permission' : '';
@@ -1085,7 +1089,7 @@ function handle(message) {
       // A real message closes the streamed draft: either it is the finished
       // version of it, or the model has moved on to a tool call.
       endStream();
-      if (item.kind === 'tool_use') activity.value = `Running ${shortToolName(item.name)}`;
+      if (item.kind === 'tool_use') activity.value = mcpActivity(item.name) || `Running ${shortToolName(item.name)}`;
       if (item.kind === 'text' || item.kind === 'tool_use' || item.kind === 'thinking') {
         busy.value = true;
       }
@@ -1157,7 +1161,7 @@ async function seedBusyFromTracker() {
   // over, and the tracker's last event is the better guess.
   const promptIsRecent = historyPromptAt && Date.now() - historyPromptAt < TURN_START_TRUST_MS;
   turnStartedAt = (promptIsRecent && historyPromptAt) || status.updatedAt || Date.now();
-  if (status.tool) activity.value = `Running ${shortToolName(status.tool)}`;
+  if (status.tool) activity.value = mcpActivity(status.tool) || `Running ${shortToolName(status.tool)}`;
   busy.value = true;
 }
 
@@ -1235,11 +1239,15 @@ async function send() {
     await props.localCommands[local[1]]();
     return;
   }
-  const content = promptContent(draft.value, list);
+  const typed = draft.value;
+  const content = promptContent(typed, list);
+  const uuid = crypto.randomUUID();
 
-  // Echoed locally: the CLI does not send the prompt back, and a message that
-  // vanishes on submit reads as a dropped one.
-  append(echoFragment(text, list, Date.now()));
+  // Echoed locally: a message that vanishes on submit reads as a dropped one.
+  const echo = echoFragment(text, list, Date.now());
+  // Behind a running turn it waits, and says so until the CLI takes it up.
+  if (busy.value) markQueued(echo.querySelector('.jsonl-user'), uuid);
+  append(echo);
   draft.value = '';
   attachments.value = [];
   busy.value = true;
@@ -1247,35 +1255,88 @@ async function send() {
   startTurnWatchdog();
   nextTick(() => { autoGrow(); inputRef.value?.focus(); });
 
-  // A stopped session has no process to take this. Stopping one is how you put
-  // a conversation down, and typing into it is how you pick it back up — so
-  // the prompt starts the session rather than bouncing off it with "the
-  // session is gone", which is what it used to do.
-  if (!store.activePtyIds?.has(sessionId.value)) {
-    activity.value = 'Resuming';
-    const back = props.resume
-      ? await props.resume(sessionId.value)
-      : await window.__sb?.resumeSession?.(sessionId.value);
-    if (!back) {
-      busy.value = false;
-      append(renderViewItems([{
-        kind: 'notice', level: 'error',
-        text: 'This session could not be started again, so that prompt was not sent.',
-      }], null, { at: Date.now() }));
-      return;
-    }
-  }
+  // One at a time, in the order they were sent: the first may have to start
+  // the session, and the second must not overtake it or start it again.
+  const id = sessionId.value;
+  delivery = delivery.then(() => deliver(id, content, uuid)).then((error) => {
+    if (!error) return;
+    noteTurnActivity();
+    busy.value = false;
+    settleQueued(uuid, 'Not sent');
+    // The words go back where they can be sent from, unless others are there.
+    const restored = sessionId.value === id && !draft.value && !attachments.value.length;
+    if (restored) { draft.value = typed; attachments.value = list; nextTick(() => autoGrow()); }
+    append(renderViewItems([{
+      kind: 'notice', level: 'error',
+      text: `That prompt was not sent: ${error}.${restored ? ' It is back in the message box.' : ''}`,
+    }], null, { at: Date.now() }));
+  });
+}
 
-  const res = await window.api.sdkSendPrompt(sessionId.value, content);
-  // The echo is already on screen, so a refusal has to say so out loud rather
-  // than leave a message sitting there that nothing will ever answer.
-  if (res?.ok) return;
-  noteTurnActivity();
-  busy.value = false;
-  append(renderViewItems([{
-    kind: 'notice', level: 'error',
-    text: `That prompt was not accepted: ${res?.error || 'the session is gone'}.`,
-  }], null, { at: Date.now() }));
+/** The prompts before this one, settled or not. */
+let delivery = Promise.resolve();
+
+/**
+ * Hand one prompt to the session, starting it first if it has no process.
+ *
+ * Stopping a session is how you put a conversation down, and typing into it is
+ * how you pick it back up. Whether it has a process is asked of main, with the
+ * prompt itself: the list of live sessions here is a poll, and going by it
+ * refused prompts to sessions that were working.
+ *
+ * @returns {Promise<string>} why it could not be sent, or ''
+ */
+async function deliver(id, content, uuid) {
+  try {
+    let res = await window.api.sdkSendPrompt(id, content, uuid);
+    if (res?.gone) {
+      activity.value = 'Resuming';
+      const back = await (props.resume ? props.resume(id) : window.__sb?.resumeSession?.(id));
+      res = await window.api.sdkSendPrompt(id, content, uuid);
+      if (res?.gone && back?.error) return back.error;
+    }
+    return res?.ok ? '' : res?.error || 'the session did not answer';
+  } catch (err) {
+    return err.message;
+  }
+}
+
+// ── Prompts waiting their turn ────────────────────────────────────
+//
+// The CLI keeps the queue; `command_lifecycle` says when a prompt leaves it.
+
+function markQueued(el, uuid) {
+  if (!el) return;
+  el.dataset.queued = uuid;
+  const tag = document.createElement('span');
+  tag.className = 'sbx-queued';
+  tag.textContent = 'Queued';
+  el.appendChild(tag);
+}
+
+/** @param {string} [label] what to leave on it; nothing when it was taken up */
+function settleQueued(uuid, label = '') {
+  const el = uuid && bodyRef.value?.querySelector(`[data-queued="${CSS.escape(uuid)}"]`);
+  if (!el) return;
+  delete el.dataset.queued;
+  const tag = el.querySelector('.sbx-queued');
+  if (label) tag.textContent = label;
+  else tag?.remove();
+}
+
+/** Those sent before this view was opened: the transcript has them only once begun. */
+async function loadQueued() {
+  const id = sessionId.value;
+  const waiting = id ? await window.api.sdkQueuedPrompts(id).catch(() => []) : [];
+  if (sessionId.value !== id) return;
+  for (const { uuid, content } of waiting) {
+    if (bodyRef.value?.querySelector(`[data-queued="${CSS.escape(uuid)}"]`)) continue;
+    const words = typeof content === 'string'
+      ? content : content.filter(b => b.type === 'text').map(b => b.text).join('\n');
+    const echo = echoFragment(words || 'An image', [], null);
+    markQueued(echo.querySelector('.jsonl-user'), uuid);
+    append(echo);
+  }
 }
 
 // ── Attachments ───────────────────────────────────────────────────
@@ -2701,7 +2762,7 @@ onMounted(() => {
   // session dialog asks for one. Sent through send() once the (empty) history
   // is on screen, so it is echoed and tracked like one typed here.
   // After the history, so the working row lands under it rather than above.
-  Promise.resolve(loadHistory()).then(sendQueuedPrompt).then(seedBusyFromTracker);
+  Promise.resolve(loadHistory()).then(loadQueued).then(sendQueuedPrompt).then(seedBusyFromTracker);
   loadLandmarks();
   loadPlan();
   loadPending();

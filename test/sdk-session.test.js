@@ -281,3 +281,19 @@ test('/clear moves the process to the new id and lets go of the old one', async 
   stream.close();
   sdkSession.configure({ loadSdk: null });
 });
+
+test('a prompt is queued until the CLI takes it up, and a stopped session says it is gone', async () => {
+  const s = await fakeSession('queue-1');
+  const waiting = () => s.sdkSession.queuedSdkInput('queue-1').map(q => q.uuid);
+  assert.equal(s.sdkSession.sendSdkInput('queue-1', 'one', 'u1').ok, true);
+  assert.equal(s.sdkSession.sendSdkInput('queue-1', 'two', 'u2').ok, true);
+  assert.equal((await s.nextPrompt()).uuid, 'u1');
+  await s.emit({ type: 'command_lifecycle', command_uuid: 'u1', state: 'queued' });
+  assert.deepEqual(waiting(), ['u1', 'u2']);
+  await s.emit({ type: 'command_lifecycle', command_uuid: 'u1', state: 'started' });
+  assert.deepEqual(waiting(), ['u2']);
+  await s.emit({ type: 'user', isReplay: true, uuid: 'u2', message: { role: 'user', content: 'two' } });
+  assert.deepEqual(waiting(), []);
+  s.end();
+  assert.equal(s.sdkSession.sendSdkInput('queue-1', 'three').gone, true);
+});

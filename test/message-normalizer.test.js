@@ -332,3 +332,9 @@ test('the queue reports on our own prompts are silent, other new types are not',
   assert.equal(normalize({ type: 'command_lifecycle', state: 'queued', session_id: 's' })[0].kind, 'silent');
   assert.equal(normalize({ type: 'type_from_2027', session_id: 's' })[0].kind, 'unknown');
 });
+
+test('a transcript the disk had no room for is said out loud', () => {
+  const [item] = normalize({ type: 'system', subtype: 'session_writes_lost', error_code: 'ENOSPC', lost: ['transcript'], session_id: 's' });
+  assert.equal(item.level, 'error');
+  assert.match(item.text, /not saved/);
+});

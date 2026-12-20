@@ -32,6 +32,8 @@ const ICONS = [
   'paperclip', 'file',
   // SDK chat — Remote Control
   'smartphone',
+  // Cards for well-known MCP services — mcp-tools.js
+  'hash', 'mail', 'table', 'file-text', 'code', 'git-pull-request', 'pen-tool', 'bug',
   // Board — the summarizer's focus flag
   'flag',
   // Chat tab and group sessions

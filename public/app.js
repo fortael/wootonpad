@@ -1110,7 +1110,7 @@ async function openSession(session, customOptions) {
   if (!result.ok) {
     entry.terminal.write(`\r\nError: ${result.error}\r\n`);
     entry.closed = true;
-    return;
+    return result;
   }
   if (typeof setSessionMcpActive === 'function') setSessionMcpActive(sessionId, !!result.mcpActive);
   // A session's transport decides which view renders it — terminal bytes or
@@ -1119,6 +1119,7 @@ async function openSession(session, customOptions) {
 
   showSession(sessionId);
   pollActiveSessions();
+  return result;
 }
 
 // Handle window resize
@@ -1939,15 +1940,15 @@ window.__sb = {
   // Start a process for a session that has none, on the project's own defaults.
   // Sending a message is the ordinary way to pick a conversation back up, so
   // the composer calls this rather than refusing the prompt — see send() in
-  // SessionSdkApp.vue. Already running is success: there is nothing to do.
+  // SessionSdkApp.vue. It asks only once main has said there is no process, so
+  // activePtyIds is not consulted: that is a poll, seconds behind.
   resumeSession: async (id) => {
     const session = sessionMap.get(id);
-    if (!session) return false;
-    if (activePtyIds.has(id)) return true;
+    if (!session) return { ok: false, error: 'The session is no longer in the list' };
     const options = await resolveDefaultSessionOptions({ projectPath: session.projectPath });
-    await openSession(session, options);
+    const result = await openSession(session, options);
     await pollActiveSessions();
-    return activePtyIds.has(id);
+    return result || { ok: true };
   },
 
   renameSession: async (id, name) => {

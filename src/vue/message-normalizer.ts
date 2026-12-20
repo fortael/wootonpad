@@ -247,6 +247,11 @@ function normalizeSystem(message: SystemMessage): ViewItem[] {
         : silent('memory_recall');
     }
 
+    case 'session_writes_lost':
+      return notice('error', message.lost.includes('transcript')
+        ? 'The disk is full: part of this conversation was not saved'
+        : 'The disk is full: changes to the Claude settings were not saved');
+
     case 'plugin_install':
       return notice('info', 'Plugin installed');
 
