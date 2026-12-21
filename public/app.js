@@ -1276,6 +1276,7 @@ setTimeout(() => {
     // The same path the settings panel takes when the choice changes, so boot
     // and a later change cannot disagree about what the font applies to.
     window._applyUiFont?.(global.uiFont || 'default');
+    window._applyAccent?.(global.accentColor);
     if (global.showAvatars === false) {
       document.body.classList.add('hide-avatars');
     }

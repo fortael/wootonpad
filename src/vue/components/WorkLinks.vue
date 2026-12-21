@@ -8,6 +8,8 @@
       <button v-if="tree.branch" type="button" class="sbx-sidepanel__linkbtn" @click="start('link')">+ Add</button>
     </div>
 
+    <div class="sbx-work__head">
+    <TreeGlyphPicker :project="project" />
     <input
       v-if="editing === 'label'"
       ref="inputRef"
@@ -24,6 +26,7 @@
       <span :class="{ 'is-empty': !tree.alias }">{{ tree.alias || 'Label what is being worked on here' }}</span>
       <SbIcon name="pencil" :size="11" tone="muted" />
     </button>
+    </div>
 
     <div v-for="row in rows" :key="row.url || row.label" class="sbx-work__row">
       <SbIcon :name="ICONS[row.kind]" :size="12" tone="muted" />
@@ -59,14 +62,16 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { store } from '../store.js';
 import SbIcon from './SbIcon.vue';
+import TreeGlyphPicker from './TreeGlyphPicker.vue';
 import { workOf } from '../../../work-links.js';
 
 const props = defineProps({ projectPath: { type: String, default: '' } });
 
 const ICONS = { task: 'square-check-big', request: 'git-pull-request', link: 'square-arrow-out-up-right' };
 
+const project = computed(() => store.allProjects.find(p => p.projectPath === props.projectPath));
 const tree = computed(() => {
-  const own = store.allProjects.find(p => p.projectPath === props.projectPath)?.tree;
+  const own = project.value?.tree;
   return own && !own.gone ? own : null;
 });
 

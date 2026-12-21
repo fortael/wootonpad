@@ -303,10 +303,10 @@
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  border-radius: 4px;
+  border-radius: var(--radius-full);
   color: var(--white);
   font-family: var(--font-sans);
-  font-size: calc(8px * var(--ui-scale));
+  font-size: calc(7.5px * var(--ui-scale));
   font-weight: var(--weight-bold);
   letter-spacing: var(--tracking-normal);
   line-height: 1;

@@ -17,6 +17,7 @@ test('every panel gets its key', () => {
   const at = (k, isMac = true) => matchShortcut(key({ key: k, metaKey: isMac, ctrlKey: !isMac }), isMac);
   assert.equal(at('t'), 'shell');
   assert.equal(at('d'), 'changes');
+  assert.equal(at('e'), 'tree');
   assert.equal(at('o'), 'todos');
   assert.equal(at('j'), 'tasks');
   assert.equal(at('b'), null, '⌘B is the window\'s — it opens Buddy');

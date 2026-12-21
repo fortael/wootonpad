@@ -1,0 +1,90 @@
+/* The window's glass: what the sidebar, the collapsed rail and the top bar
+   stand on.
+
+   One surface for all three, and the work area an opaque sheet laid over it.
+   On macOS it is the system's own sidebar material (`vibrancy` in main.js)
+   under a light tint; elsewhere there is nothing behind the window to show, so
+   the same tint is an opaque gradient.
+
+   Nothing on the glass is a card. Lists lie straight on it, groups are told
+   apart by space, and only a row under the pointer or an open one gets a fill.
+   So the surface tokens are re-aimed here, at translucent fills: every sheet
+   that draws something in the sidebar follows without knowing. Menus are
+   teleported to <body> and keep the opaque ones. */
+
+:root {
+  --glass-base: linear-gradient(180deg, #262a34 0%, #1d2028 45%, color-mix(in srgb, var(--accent) 7%, #191b22) 100%);
+  --glass-tint: linear-gradient(180deg, rgba(40, 45, 58, 0.42) 0%, rgba(26, 28, 36, 0.48) 45%, color-mix(in srgb, var(--accent) 9%, rgba(22, 24, 31, 0.5)) 100%);
+  /* Marks sitting on an avatar's corner are cut out of it with the colour
+     behind them. Glass has no single one; this is close enough at 2px. */
+  --glass-solid: #22252d;
+  --glass-fill: rgba(255, 255, 255, 0.055);
+  --glass-hover: rgba(255, 255, 255, 0.07);
+  --glass-selected: rgba(255, 255, 255, 0.11);
+  --glass-tab: color-mix(in srgb, var(--accent) 20%, transparent);
+  --glass-line: rgba(255, 255, 255, 0.09);
+  --glass-text: #dcdde4;
+  --glass-text-2: #a4a7b3;
+  --glass-text-3: #858997;
+  --glass-sheet-edge: rgba(0, 0, 0, 0.35);
+}
+
+/* The system's light material is a mid grey, so the tint over it is nearly
+   white, or the whole side looks dusty. The colour in it is a breath of the
+   accent, gathering towards the foot. Fills are a cool ink for the same
+   reason — black at 10% is that grey again. */
+[data-theme='light'] {
+  --glass-base: linear-gradient(170deg, #f7f8fb 0%, color-mix(in srgb, var(--accent) 3%, #f9f9fc) 50%, color-mix(in srgb, var(--accent) 9%, #fbfbfd) 100%);
+  --glass-tint: linear-gradient(170deg, rgba(249, 250, 253, 0.9) 0%, color-mix(in srgb, var(--accent) 3%, rgba(251, 251, 254, 0.9)) 50%, color-mix(in srgb, var(--accent) 9%, rgba(253, 253, 255, 0.9)) 100%);
+  --glass-solid: #f5f5fa;
+  --glass-fill: rgba(62, 72, 120, 0.055);
+  --glass-hover: rgba(62, 72, 120, 0.06);
+  --glass-selected: rgba(62, 72, 120, 0.115);
+  --glass-tab: color-mix(in srgb, var(--accent) 14%, transparent);
+  --glass-line: rgba(62, 72, 120, 0.12);
+  --glass-text: #2b2d34;
+  --glass-text-2: #5a5c66;
+  --glass-text-3: #6d707b;
+  --glass-sheet-edge: rgba(62, 72, 120, 0.09);
+}
+
+.sbx-shell { background: var(--glass-base); }
+
+/* The page itself has to let the material through. */
+html[data-platform='darwin'],
+html[data-platform='darwin'] body { background: transparent; }
+html[data-platform='darwin'] .sbx-shell { background: var(--glass-tint); }
+
+#sidebar,
+.sbx-rail {
+  --surface-app: var(--glass-fill);
+  --surface-card: var(--glass-fill);
+  --surface-card-hover: var(--glass-hover);
+  --surface-input: var(--glass-fill);
+  --surface-selected: var(--glass-selected);
+  --border-subtle: var(--glass-line);
+  --border-default: var(--glass-line);
+  --border-strong: var(--glass-text-3);
+  --text-secondary: var(--glass-text);
+  --text-tertiary: var(--glass-text-2);
+  --text-disabled: var(--glass-text-3);
+  /* The ring's inner gap would be see-through, so it is a single one here. */
+  --shadow-focus-ring: 0 0 0 2px var(--border-focus);
+}
+
+.sbx-topnav__tabs,
+.sbx-topnav__utils {
+  --surface-card: var(--glass-hover);
+  --surface-card-hover: var(--glass-hover);
+  --text-tertiary: var(--glass-text-2);
+  --text-disabled: var(--glass-text-3);
+}
+
+/* ── The sheet the work is on ─────────────────────────────────────── */
+
+/* `clip` so the headers inside follow the rounded corner. */
+#main {
+  border-top-left-radius: var(--radius-md);
+  box-shadow: 0 0 0 1px var(--glass-sheet-edge);
+  overflow: clip;
+}

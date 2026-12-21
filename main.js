@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell, Notification, Tray, nativeImage } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, shell, Notification, Tray, nativeImage } = require('electron');
 const { stripInheritedClaudeEnv } = require('./claude-env');
 const path = require('path');
 const fs = require('fs');
@@ -393,6 +393,9 @@ const sessionStatus = new SessionStatusTracker({
 // window in front showing that very session — the renderer says which one is
 // on screen (visible-session).
 let visibleSessionId = null;
+// The app has a theme switch of its own, and the window's glass is drawn by the
+// system: it has to be told, or a light app sits on dark glass.
+ipcMain.on('app-theme', (_event, theme) => { nativeTheme.themeSource = theme === 'light' ? 'light' : 'dark'; });
 ipcMain.on('visible-session', (_event, id) => { visibleSessionId = id || null; });
 
 const windowFocused = () => !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused();
@@ -1140,7 +1143,11 @@ function createWindow() {
     // for them and marks the bar draggable, which the OS chrome used to do.
     // Left alone elsewhere: Windows and Linux have no equivalent inset, and a
     // frameless window there means reimplementing minimise/maximise/close.
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' } : {}),
+    // The system's sidebar material shows through wherever the page paints
+    // nothing opaque — css/sidebar-glass.css.
+    ...(process.platform === 'darwin' ? {
+      titleBarStyle: 'hiddenInset', vibrancy: 'sidebar', backgroundColor: '#00000000',
+    } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
@@ -1391,6 +1398,11 @@ function keepOpenedRequests(payload) {
 }
 
 ipcMain.handle('set-worktree-alias', (_event, folder, alias) => setWorktreeAlias(folder, alias));
+ipcMain.handle('set-worktree-glyph', (_event, folder, glyph) => {
+  const result = worktrees.setGlyph(folder, glyph);
+  if (result.ok) notifyRendererProjectsChanged();
+  return result;
+});
 
 sessionCache.init({
   trees: { worktrees, parents: () => worktreeParents, remember: rememberWorktree },
@@ -5298,6 +5310,8 @@ const SETTING_DEFAULTS = {
   mcpEmulation: false,
   shellProfile: 'auto',
   showAvatars: true,
+  // `#rrggbb`; empty is the app's own orange — public/accent.js.
+  accentColor: '',
   commitMessagePrompt: '',
   // Where a task's number leads: a Jira site or board, or any address with
   // `{key}` in it — work-links.js.

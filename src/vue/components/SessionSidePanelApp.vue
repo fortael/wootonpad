@@ -500,11 +500,10 @@
         <div v-else class="pv-empty">{{ loading && !detail ? 'Loading…' : 'No compose services' }}</div>
       </div>
 
-      <!-- ── TODOs and plans ─────────────────────────────────────────
-           The account's notes that name this project, and the plans that
-           mention it. Both are Markdown in the account's Claude home, and both
-           open in the same editor the Plans tab uses. -->
-      <template v-else-if="tab === 'todos'">
+      <!-- ── Working tree ────────────────────────────────────────────
+           What is being worked on in this folder, and what Claude is told
+           there. -->
+      <template v-else-if="tab === 'tree'">
         <div class="sbx-sidepanel__pane">
           <WorkLinks :project-path="projectPath" />
 
@@ -522,7 +521,15 @@
               <span class="sbx-todo__meta">{{ file.name }} · {{ file.scope === 'mine' ? 'on this computer, not in git' : 'in the repository, for everyone' }}</span>
             </div>
           </template>
+        </div>
+      </template>
 
+      <!-- ── TODOs and plans ─────────────────────────────────────────
+           The account's notes that name this project, and the plans that
+           mention it. Both are Markdown in the account's Claude home, and both
+           open in the same editor the Plans tab uses. -->
+      <template v-else-if="tab === 'todos'">
+        <div class="sbx-sidepanel__pane">
           <div class="sbx-sidepanel__seclabel">
             Notes
             <button
@@ -812,7 +819,7 @@ const activeTab = computed(() => tabsFor(subject.value, props.scope).find(t => t
 // work happens in the projects it spans. Panes that are about one working
 // tree — changes, containers, the shell, a project's notes — are scoped to one
 // of those, picked in the row under the header. See session-groups.js.
-const PROJECT_SCOPED = new Set(['changes', 'containers', 'shell', 'todos']);
+const PROJECT_SCOPED = new Set(['changes', 'containers', 'shell', 'tree', 'todos']);
 const groupProjects = computed(() => subject.value?.groupProjects || []);
 const isGroup = computed(() => groupProjects.value.length > 0);
 const groupDir = computed(() => (isGroup.value ? subject.value?.projectPath || '' : ''));
@@ -982,6 +989,7 @@ function publish(det) {
 }
 
 async function load() {
+  if (tab.value === 'tree') loadInstructions();
   const p = projectPath.value;
   if (!p || loading.value || isChat.value) return;
   loading.value = true;
@@ -1393,7 +1401,6 @@ const visiblePlans = computed(() => ((allPlans.value || isChat.value)
   : plans.value.filter(p => (p.projects || []).includes(projectPath.value))));
 
 async function loadDocs() {
-  loadInstructions();
   const [noteList, planList] = await Promise.all([
     window.api.getNotes().catch(() => []),
     window.api.getPlans().catch(() => []),
@@ -1521,7 +1528,7 @@ async function loadInstructions() {
   if (projectPath.value === p) instructions.value = list || [];
 }
 
-watch(projectPath, () => { if (tab.value === 'todos') loadInstructions(); });
+watch([tab, projectPath], () => { if (tab.value === 'tree') loadInstructions(); }, { immediate: true });
 
 function editInstructions(file) {
   const project = projectPath.value;
@@ -1555,7 +1562,7 @@ async function saveDoc() {
     docDirty.value = false;
     docSavedNote.value = 'Saved';
     // Ticking a box in here has to move the counts everywhere else.
-    await loadDocs();
+    await (doc.kind === 'instructions' ? loadInstructions() : loadDocs());
     window.vuePlans?.refreshNotes?.();
   } finally {
     docSaving.value = false;
@@ -1738,7 +1745,8 @@ function formatBytes(n) {
 // silently dropping something the user typed is not a trade worth making.
 watch([tab, sessionId], async () => {
   if (!editingDoc.value) return;
-  if (tab.value === 'todos' && sessionId.value === editingDocSession) return;
+  const home = editingDoc.value.kind === 'instructions' ? 'tree' : 'todos';
+  if (tab.value === home && sessionId.value === editingDocSession) return;
   if (docDirty.value) await saveDoc();
   destroyDocView();
   editingDoc.value = null;

@@ -581,6 +581,7 @@ function applyTheme(next) {
   store.theme = next === 'light' ? 'light' : 'dark';
   document.documentElement.dataset.theme = store.theme;
   localStorage.setItem('theme', store.theme);
+  window.api.setAppTheme?.(store.theme);
 }
 
 function toggleTheme() {

@@ -117,7 +117,7 @@
   gap: var(--space-2);
   flex-shrink: 0;
   height: var(--hit-md);
-  padding: 0 var(--space-2) 0 var(--space-3);
+  padding: 0 var(--space-2) 0 var(--space-4);
   background: var(--surface-panel-raised);
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -261,11 +261,9 @@
 }
 
 .sbx-sidepanel__title {
-  font-size: var(--text-2xs);
+  font-size: var(--text-sm);
   font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-wide);
-  text-transform: uppercase;
-  color: var(--text-secondary);
+  color: var(--text-primary);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -293,7 +291,7 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-4);
 }
 
 .sbx-sidepanel__pane--containers {
@@ -415,7 +413,7 @@
 
 .sbx-panelrail__btn.is-active {
   background: var(--surface-card);
-  color: var(--orange-500);
+  color: var(--accent);
 }
 
 .sbx-panelrail__btn.is-active:hover {
@@ -464,13 +462,7 @@
 
 /* ─── Light theme ───────────────────────────────────────────────── */
 /* Nearly everything rides the semantic tokens, which theme-light.css already
-   flips. Only --orange-500 needs stepping down: it is tuned for near-black
-   surfaces and washes out on paper. */
-
-[data-theme='light'] .sbx-panelrail__btn.is-active,
-.theme-light .sbx-panelrail__btn.is-active {
-  color: var(--orange-600);
-}
+   flips. */
 
 /* On paper the panel is the raised surface and the workspace behind it is
    grey, so the plain --surface-panel would read as a hole. */
@@ -491,7 +483,7 @@
   align-items: center;
   gap: var(--space-1);
   flex-shrink: 0;
-  padding: var(--space-2) var(--space-3) 0;
+  padding: var(--space-3) var(--space-4) 0;
 }
 
 .sbx-sidepanel__subtab {
@@ -532,12 +524,11 @@
 /* ─── Commits ───────────────────────────────────────────────────── */
 
 .sbx-sidepanel__seclabel {
-  margin: var(--space-2) 0 var(--space-1);
-  font-size: var(--text-2xs);
-  font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-wide);
-  text-transform: uppercase;
-  color: var(--text-disabled);
+  /* Space is what tells two sections apart, as in the sidebar. */
+  margin: var(--space-6) 0 var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
 }
 
 .sbx-sidepanel__seclabel:first-child { margin-top: 0; }
@@ -751,8 +742,12 @@
 .sbx-sidepanel__linkbtn:hover { color: var(--text-primary); }
 
 /* What the tree is for, above its notes — WorkLinks.vue. */
-.sbx-work { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-3); }
+.sbx-work { display: flex; flex-direction: column; gap: 10px; }
+.sbx-work .sbx-sidepanel__seclabel { margin-bottom: 0; }
+.sbx-work__head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .sbx-work__label {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -801,7 +796,7 @@
   width: 100%;
   text-align: left;
   margin-bottom: var(--space-2);
-  padding: var(--space-2);
+  padding: var(--space-3);
   background: var(--surface-card);
   border: var(--border-width-hairline) solid var(--border-subtle);
   border-radius: var(--radius-sm);
@@ -1235,8 +1230,8 @@
    -600 fallback is the same declaration in both. */
 .sbx-ctree__check:checked,
 .sbx-ctree__check:indeterminate {
-  background: var(--orange-600, var(--orange-500));
-  border-color: var(--orange-600, var(--orange-500));
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
 .sbx-ctree__check:checked::after {
@@ -1262,7 +1257,7 @@
 }
 
 .sbx-ctree__check:hover {
-  border-color: var(--orange-600, var(--orange-500));
+  border-color: var(--accent);
 }
 
 .sbx-ctree__check:focus-visible {
@@ -1355,7 +1350,7 @@
 
 .sbx-ctree__add:hover:not(:disabled) {
   background: var(--surface-card-hover);
-  color: var(--orange-600, var(--orange-500));
+  color: var(--accent);
 }
 
 /* A running agent's last words: more of them, brighter, and marked live — the

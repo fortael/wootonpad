@@ -165,14 +165,14 @@
 
 .sbx-smenu__renamebtn.is-primary {
   color: var(--text-on-accent);
-  background: var(--orange-500);
-  border-color: var(--orange-500);
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
 @media (hover: hover) {
   .sbx-smenu__renamebtn.is-primary:hover {
-    background: var(--orange-500);
-    border-color: var(--orange-500);
+    background: var(--accent);
+    border-color: var(--accent);
     color: var(--text-on-accent);
     filter: brightness(1.08);
   }

@@ -34,6 +34,9 @@
   --blue-600: #2e6fd6;
   --indigo-600: #4f56dd;
 
+  --accent: oklch(from var(--accent-base) clamp(0.57, calc(l - 0.08), 0.65) c h);
+  --accent-soft: oklch(from var(--accent-base) clamp(0.6, l, 0.76) c h);
+
   /* Semantic surfaces — workspace is grey, panels are paper */
   --surface-app: var(--paper-200);
   --surface-panel: var(--paper-50);
@@ -41,7 +44,7 @@
   --surface-card: var(--paper-0);
   --surface-card-hover: var(--paper-100);
   --surface-selected: color-mix(in srgb, var(--green-600) 12%, var(--paper-0));
-  --surface-selected-accent: color-mix(in srgb, var(--indigo-600) 12%, var(--paper-0));
+  --surface-selected-accent: color-mix(in srgb, var(--accent) 12%, var(--paper-0));
   --surface-overlay: rgba(21, 22, 26, 0.34);
   --surface-input: var(--paper-0);
 
@@ -49,7 +52,7 @@
   --border-subtle: var(--paper-300);
   --border-default: var(--paper-400);
   --border-strong: var(--paper-500);
-  --border-focus: var(--orange-600);
+  --border-focus: var(--accent);
 
   /* Semantic text */
   --text-primary: var(--ink-900);
@@ -89,10 +92,10 @@
   --shadow-modal: 0 24px 60px rgba(21, 22, 26, 0.20);
 
   /* Buttons — same gradient language, one step deeper so white text holds up */
-  --gradient-primary: linear-gradient(180deg, var(--orange-500), var(--orange-600));
+  --gradient-primary: linear-gradient(180deg, var(--accent-soft), var(--accent));
   --gradient-danger: linear-gradient(180deg, var(--red-500), #de5f57);
   --gradient-success: linear-gradient(180deg, var(--green-500), var(--green-600));
-  --glow-orange: 0 0 0 1px color-mix(in srgb, var(--orange-600) 55%, transparent), 0 2px 8px color-mix(in srgb, var(--orange-600) 26%, transparent);
+  --glow-accent: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), 0 2px 8px color-mix(in srgb, var(--accent) 26%, transparent);
   --glow-red: 0 0 0 1px color-mix(in srgb, var(--red-600) 55%, transparent), 0 2px 8px color-mix(in srgb, var(--red-600) 24%, transparent);
   --glow-green: 0 0 0 1px color-mix(in srgb, var(--green-600) 55%, transparent), 0 2px 8px color-mix(in srgb, var(--green-600) 22%, transparent);
 
@@ -114,8 +117,7 @@
    Dark defaults live next to the token block in style.css.
 
    The default tone keeps inheriting from its parent (buttons colour their
-   own icons on hover); only the accent tone genuinely needs a light-mode
-   value, since orange-500 washes out on paper. */
+   own icons on hover); the other tones are named again to win over it. */
 [data-theme='light'] .sb-icon,
 .theme-light .sb-icon { color: inherit; }
 
@@ -126,7 +128,7 @@
 .theme-light .sb-icon--bright { color: var(--text-primary); }
 
 [data-theme='light'] .sb-icon--accent,
-.theme-light .sb-icon--accent { color: var(--orange-600); }
+.theme-light .sb-icon--accent { color: var(--accent); }
 
 [data-theme='light'] .sb-icon--running,
 .theme-light .sb-icon--running { color: var(--status-running); }
@@ -139,36 +141,6 @@
 }
 [data-theme='light'] ::-webkit-scrollbar-thumb:hover, .theme-light ::-webkit-scrollbar-thumb:hover {
   background: var(--paper-500); background-clip: padding-box;
-}
-
-/* ── Accent on paper ─────────────────────────────────────────────────────
-   --orange-500 is tuned for near-black surfaces and washes out on white, so
-   every place it carries meaning rather than filling a shape steps down to
-   --orange-600. Fills and glows are already handled above. */
-[data-theme='light'] .sbx-topnav__tab.is-active .sbx-topnav__tab-underline,
-[data-theme='light'] .sbx-filtertabs__tab--active .sbx-filtertabs__underline,
-.theme-light .sbx-topnav__tab.is-active .sbx-topnav__tab-underline,
-.theme-light .sbx-filtertabs__tab--active .sbx-filtertabs__underline {
-  background: var(--orange-600);
-}
-
-[data-theme='light'] .sbx-filtertabs__view--active .sb-icon,
-[data-theme='light'] .sbx-metric__range::-webkit-slider-thumb,
-.theme-light .sbx-filtertabs__view--active .sb-icon,
-.theme-light .sbx-metric__range::-webkit-slider-thumb {
-  color: var(--orange-600);
-}
-
-[data-theme='light'] .sbx-metric__range::-webkit-slider-thumb,
-.theme-light .sbx-metric__range::-webkit-slider-thumb {
-  background: var(--orange-600);
-}
-
-[data-theme='light'] .sbx-commandbar__field:focus-within,
-[data-theme='light'] .sbx-rail__item.is-active,
-.theme-light .sbx-commandbar__field:focus-within,
-.theme-light .sbx-rail__item.is-active {
-  border-color: var(--orange-600);
 }
 
 /* Session list rows: the subtitle and timestamp sat at --text-disabled, which

@@ -11,7 +11,7 @@
 
 /* ─── Session header ────────────────────────────────────────────── */
 
-/* Two lines of identity (name + project, then the opening line) in a box that does not change height when some are missing — the side
+/* Two lines of identity (the name, then where it runs and what for) in a box that does not change height when some are missing — the side
    panel and the SDK view are positioned against this number, and a header
    that grew with its content would move them under it.
 
@@ -19,14 +19,7 @@
    bar above a work area (viewer toolbars, settings, diff nav), all of which
    are still one line. */
 :root {
-  --sbx-sesshead-h: 56px;
-}
-
-/* A third line, the working tree, gets room of its own rather than the padding
-   of the other two. Set by SessionHeaderApp for a session in such a project,
-   whether or not its second line is there yet, so it holds still. */
-:root.has-tree-line {
-  --sbx-sesshead-h: 76px;
+  --sbx-sesshead-h: 62px;
 }
 
 .sbx-sesshead {
@@ -36,7 +29,8 @@
   min-width: 0;
   flex-shrink: 0;
   height: var(--sbx-sesshead-h);
-  padding: 0 var(--space-5);
+  /* Two lines centred in the height sit against its top edge by eye. */
+  padding: 6px var(--space-5) 0;
   background: var(--surface-panel);
   /* No bottom hairline: the raised surface already separates the header from
      the terminal, and the rule ran the full width — across the gutter above
@@ -54,7 +48,7 @@
 .sbx-sesshead__identity {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-3);
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -65,11 +59,11 @@
   width: 22px;
   height: 22px;
   flex-shrink: 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-full);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: var(--text-2xs);
+  font-size: calc(9px * var(--ui-scale));
   font-weight: var(--weight-semibold);
   color: var(--white);
   letter-spacing: var(--tracking-normal);
@@ -81,13 +75,13 @@
   object-fit: cover;
 }
 
-/* The two stacked lines. Column rather than wrapping: the second line has to
-   start under the title, not under the avatar. */
+/* The two stacked lines. Column rather than wrapping: both start beside the
+   avatar, not under it. */
 .sbx-sesshead__text {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 1px;
+  gap: 4px;
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -121,38 +115,9 @@
   flex: 0 1 auto;
 }
 
-.sbx-sesshead__sep {
-  color: var(--text-disabled);
-  flex-shrink: 0;
-}
-
-.sbx-sesshead__project {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-  flex: 0 1 auto;
-}
-
-/* Model-written session title — the second line, under the name it is a
-   title for. Not italic any more: it is a caption now, and the position
-   already says it is not the name the user gave. */
-.sbx-sesshead__ai {
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-  line-height: var(--leading-tight);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-
-/* The third line — see .has-tree-line. */
-.sbx-sesshead__tree {
-  margin-top: 3px;
+/* The line over the title. One size and one grey throughout: it is read once, on
+   opening the session, and the name under it all day. */
+.sbx-sesshead__sub {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -162,9 +127,13 @@
   color: var(--text-tertiary);
   white-space: nowrap;
 }
-.sbx-sesshead__tree > span + span::before { content: '·'; margin-right: var(--space-2); color: var(--text-disabled); }
-.sbx-sesshead__treename { color: var(--text-secondary); font-weight: var(--weight-medium); }
+.sbx-sesshead__sub > span + span::before { content: '·'; margin-right: var(--space-2); color: var(--text-disabled); }
+.sbx-sesshead__where,
+.sbx-sesshead__note { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sbx-sesshead__where { flex: 0 0 auto; max-width: 45%; }
 .sbx-sesshead__links { display: inline-flex; gap: var(--space-2); flex: none; }
+/* Its own gap already stands after the dot. */
+.sbx-sesshead__sub > .sbx-sesshead__links::before { margin-right: 0; }
 .sbx-worklink {
   display: inline-flex;
   align-items: center;
@@ -174,14 +143,13 @@
   cursor: pointer;
 }
 .sbx-worklink:hover { text-decoration: underline; }
-.sbx-sesshead__treelabel { min-width: 0; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; }
 
 /* ─── Right-hand control cluster ────────────────────────────────── */
 
 .sbx-sesshead__controls {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-3);
   flex-shrink: 0;
 }
 
@@ -264,10 +232,7 @@
   align-items: center;
   max-width: 160px;
   padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-xs);
-  background: var(--surface-card);
   font-size: var(--text-2xs);
-  font-weight: var(--weight-medium);
   line-height: var(--leading-tight);
   color: var(--text-tertiary);
   white-space: nowrap;
@@ -413,12 +378,12 @@
   max-width: 78%;
   margin: var(--space-4) 0 var(--space-3) auto;
   padding: var(--space-3) var(--space-4);
-  border: 1px solid color-mix(in srgb, var(--indigo-400) 32%, transparent);
-  border-top: 1px solid color-mix(in srgb, var(--indigo-400) 32%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-wash) 32%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--accent-wash) 32%, transparent);
   border-radius: var(--radius-lg);
   /* One squared corner, on the side it is anchored to. */
   border-bottom-right-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--indigo-400) 16%, var(--surface-card));
+  background: color-mix(in srgb, var(--accent-wash) 16%, var(--surface-card));
 }
 
 .sbx-sdk__body .jsonl-user .jsonl-text {
@@ -513,7 +478,7 @@
   /* The app's accent — the colour the active tab underlines itself with, and
      the one thing on screen that means "this is happening now". It was blue,
      which is also the colour of a Bash row and of the transcript's thumb. */
-  color: var(--orange-600, var(--orange-500));
+  color: var(--accent);
 }
 
 .sbx-working__spinner::before {
@@ -637,7 +602,7 @@
   line-height: 1;
   text-align: center;
   /* Same accent as the working row's spinner: both are the same statement. */
-  color: var(--orange-600, var(--orange-500));
+  color: var(--accent);
 }
 
 .sbx-think__spark::before {
@@ -976,15 +941,15 @@
 
 .sbx-req--record .sbx-req__option.is-picked {
   opacity: 1;
-  border-color: var(--accent-primary, var(--orange-500));
-  background: color-mix(in srgb, var(--accent-primary, var(--orange-500)) 10%, var(--surface-card));
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface-card));
 }
 
 /* What was said, under the question it answers. */
 .sbx-req__answer {
   margin: 0;
   padding: var(--space-1) var(--space-3);
-  border-left: 2px solid var(--accent-primary, var(--orange-500));
+  border-left: 2px solid var(--accent);
   color: var(--text-secondary);
   font-size: var(--text-2xs);
   line-height: 1.5;
@@ -995,7 +960,7 @@
 .sbx-req--record .jsonl-tool-content .jsonl-tool-body {
   margin: 0;
   padding: var(--space-1) var(--space-3);
-  border-left: 2px solid color-mix(in srgb, var(--accent-primary, var(--orange-500)) 45%, transparent);
+  border-left: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--text-2xs);
@@ -1033,13 +998,13 @@
 }
 
 .jsonl-mention--command {
-  background: color-mix(in srgb, var(--indigo-400) 18%, transparent);
-  color: color-mix(in srgb, var(--indigo-400) 72%, var(--text-primary));
+  background: color-mix(in srgb, var(--accent-wash) 18%, transparent);
+  color: color-mix(in srgb, var(--accent-wash) 72%, var(--text-primary));
   font-weight: var(--weight-medium);
 }
 
 .jsonl-mention--command:hover {
-  background: color-mix(in srgb, var(--indigo-400) 30%, transparent);
+  background: color-mix(in srgb, var(--accent-wash) 30%, transparent);
   color: var(--text-primary);
 }
 
@@ -1690,7 +1655,7 @@
 
 /* A question is a conversation, not a warning. */
 .sbx-req--ask {
-  border-color: color-mix(in srgb, var(--accent-primary, var(--orange-500)) 40%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
 
 .sbx-req__head {
@@ -1707,7 +1672,7 @@
   color: var(--orange-500);
 }
 
-.sbx-req--ask .sbx-req__head .sb-icon { color: var(--accent-primary, var(--orange-500)); }
+.sbx-req--ask .sbx-req__head .sb-icon { color: var(--accent); }
 
 .sbx-req__q {
   font-weight: var(--weight-medium);
@@ -1779,8 +1744,8 @@
 }
 
 .sbx-req__step.is-current {
-  border-color: var(--accent-primary, var(--orange-500));
-  background: color-mix(in srgb, var(--accent-primary, var(--orange-500)) 12%, transparent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--text-primary);
 }
 
@@ -1812,7 +1777,7 @@
 }
 
 .sbx-req__option.is-picked {
-  border-color: var(--accent-primary, var(--orange-500));
+  border-color: var(--accent);
 }
 
 .sbx-req__option-body {
@@ -1836,7 +1801,7 @@
 .sbx-req__tick {
   flex-shrink: 0;
   margin-top: 2px;
-  color: var(--accent-primary, var(--orange-500));
+  color: var(--accent);
 }
 
 /* The digit that answers this row. Every clickable answer carries one, so the
@@ -1860,7 +1825,7 @@
 
 .sbx-req__option.is-cursor .sbx-req__key,
 .sbx-req__option.is-picked .sbx-req__key {
-  border-color: var(--accent-primary, var(--orange-500));
+  border-color: var(--accent);
   color: var(--text-primary);
 }
 
@@ -1904,7 +1869,7 @@
   height: calc(1.5em * var(--sbx-preview-lines) + var(--space-2) * 2);
   max-height: none;
   line-height: 1.5;
-  border-left: 2px solid var(--accent-primary, var(--orange-500));
+  border-left: 2px solid var(--accent);
 }
 
 /* An option with nothing to preview still holds the space, or the list would
@@ -2641,7 +2606,7 @@
   flex: none;
   width: 14px;
   height: 14px;
-  border-radius: 3px;
+  border-radius: var(--radius-full);
   overflow: hidden;
   display: inline-grid;
 }

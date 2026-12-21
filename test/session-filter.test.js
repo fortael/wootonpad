@@ -108,7 +108,7 @@ test('a terminal gets no panes, a session gets them all but the group one', () =
   const { tabsFor } = require('../src/vue/side-panel-tabs.js');
   assert.deepEqual(tabsFor(term()), []);
   const ids = tabsFor(chat()).map(t => t.id);
-  assert.ok(ids.includes('changes') && ids.includes('shell'));
+  assert.ok(ids.includes('changes') && ids.includes('tree') && ids.includes('shell'));
   assert.equal(ids.includes('group'), false);
 });
 

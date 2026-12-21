@@ -227,6 +227,36 @@
 
             <div class="settings-field settings-field-wide">
               <div class="settings-field-info">
+                <span class="settings-label">Accent color</span>
+                <div class="settings-description">Tabs, buttons, checkboxes and the tint at the foot of the sidebar</div>
+              </div>
+              <div class="settings-field-control settings-accent" role="group" aria-label="Accent color">
+                <button
+                  v-for="c in accentColors"
+                  :key="c.value"
+                  type="button"
+                  class="settings-accent__swatch"
+                  :class="{ 'is-on': form.accentColor === c.value }"
+                  :style="{ '--accent-base': c.value }"
+                  :aria-label="c.name"
+                  :aria-pressed="form.accentColor === c.value"
+                  :data-tooltip="c.name"
+                  @click="form.accentColor = c.value"
+                />
+                <label
+                  class="settings-accent__swatch settings-accent__swatch--own"
+                  :class="{ 'is-on': ownAccent }"
+                  :style="ownAccent ? { '--accent-base': form.accentColor } : null"
+                  data-tooltip="Your own color"
+                >
+                  <SbIcon v-if="!ownAccent" name="plus" :size="12" />
+                  <input type="color" aria-label="Your own color" v-model="form.accentColor">
+                </label>
+              </div>
+            </div>
+
+            <div class="settings-field settings-field-wide">
+              <div class="settings-field-info">
                 <span class="settings-label">App Font</span>
                 <div class="settings-description">Font for the application interface (sidebar, labels, viewer)</div>
               </div>
@@ -830,13 +860,14 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue';
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { store } from '../store.js';
 import { DEFAULT_PROMPTS as BUDDY_PROMPT_DEFAULTS } from '../buddy-suggestions.js';
 import { DESIGNS, designById } from '../buddy-designs.js';
 import { modelName } from '../model-name.js';
 import { taskUrl, requestUrl } from '../../../work-links.js';
 import PixelBuddy from './PixelBuddy.vue';
+import SbIcon from './SbIcon.vue';
 import SbSwitch from './SbSwitch.vue';
 import SbButton from './SbButton.vue';
 import FilterTabs from './FilterTabs.vue';
@@ -987,6 +1018,7 @@ const form = reactive({
   reduceMotion: false,
   shellProfile: 'auto',
   showAvatars: true,
+  accentColor: window.ACCENT_DEFAULT,
   unreadCounters: false,
   notifyEnabled: true,
   notifyMinWorkSeconds: 3,
@@ -1111,6 +1143,14 @@ function isUsingGlobal(current, field) {
   return current[field] === undefined || current[field] === null;
 }
 
+// ── Accent color ──────────────────────────────────────────────────
+// The whole window is the preview. Leaving without saving puts it back.
+const accentColors = window.ACCENT_COLORS;
+let savedAccent = null;
+const ownAccent = computed(() => !accentColors.some(c => c.value === form.accentColor));
+watch(() => form.accentColor, (color) => { if (savedAccent) window._previewAccent(color); });
+onBeforeUnmount(() => { if (savedAccent) window._previewAccent(savedAccent); });
+
 // ── Load settings ─────────────────────────────────────────────────
 async function loadSettings() {
   loading.value = true;
@@ -1135,6 +1175,7 @@ async function loadSettings() {
     form.promptSuggestions = current.promptSuggestions !== false;
     form.shellProfile = current.shellProfile ?? 'auto';
     form.showAvatars = current.showAvatars !== false;
+    form.accentColor = savedAccent = window._normalizeAccent(current.accentColor);
     form.unreadCounters = current.unreadCounters === true;
     form.notifyEnabled = current.notifyEnabled !== false;
     form.notifyMinWorkSeconds = current.notifyMinWorkSeconds ?? 3;
@@ -1209,6 +1250,8 @@ async function save() {
       reduceMotion: form.reduceMotion,
       shellProfile: form.shellProfile || 'auto',
       showAvatars: form.showAvatars,
+      // Empty for the default, so a later change to it reaches everyone.
+      accentColor: form.accentColor === window.ACCENT_DEFAULT ? '' : form.accentColor,
       unreadCounters: form.unreadCounters,
       notifyEnabled: form.notifyEnabled,
       notifyMinWorkSeconds: Math.max(0, Number(form.notifyMinWorkSeconds) || 0),
@@ -1245,6 +1288,8 @@ async function save() {
     window._setVisibleSessionCount?.(settings.visibleSessionCount);
     window._setSessionMaxAge?.(settings.sessionMaxAgeDays);
     window._applyTerminalTheme?.(settings.terminalTheme);
+    savedAccent = form.accentColor;
+    window._applyAccent?.(savedAccent);
     window._setShowAvatars?.(settings.showAvatars);
     window._setReduceMotion?.(settings.reduceMotion);
     window._setUnreadCounters?.(settings.unreadCounters);

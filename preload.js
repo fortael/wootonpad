@@ -171,6 +171,7 @@ contextBridge.exposeInMainWorld('api', {
   // What is being worked on in a working tree — worktrees.js.
   setWorkLinks: (folder, change) => ipcRenderer.invoke('set-work-links', folder, change),
   setWorktreeAlias: (folder, alias) => ipcRenderer.invoke('set-worktree-alias', folder, alias),
+  setWorktreeGlyph: (folder, glyph) => ipcRenderer.invoke('set-worktree-glyph', folder, glyph),
   createWorktree: (folder, options) => ipcRenderer.invoke('create-worktree', folder, options),
   deleteWorktree: (projectPath, worktreePath) => ipcRenderer.invoke('delete-worktree', projectPath, worktreePath),
   getFileTree: (projectPath) => ipcRenderer.invoke('get-file-tree', projectPath),
@@ -178,6 +179,7 @@ contextBridge.exposeInMainWorld('api', {
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
 
   // Send (fire-and-forget)
+  setAppTheme: (theme) => ipcRenderer.send('app-theme', theme),
   sendInput: (id, data) => ipcRenderer.send('terminal-input', id, data),
   resizeTerminal: (id, cols, rows) => ipcRenderer.send('terminal-resize', id, cols, rows),
   closeTerminal: (id) => ipcRenderer.send('close-terminal', id),

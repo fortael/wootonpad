@@ -26,6 +26,7 @@
 export const PANEL_SHORTCUTS = [
   { id: 'shell', key: 't', label: 'Shell' },
   { id: 'changes', key: 'd', label: 'Uncommitted changes' },
+  { id: 'tree', key: 'e', label: 'Working tree' },
   { id: 'todos', key: 'o', label: 'TODOs and plans' },
   { id: 'tasks', key: 'j', label: 'Background tasks' },
   { id: 'containers', key: 'p', label: 'Containers' },

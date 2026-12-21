@@ -137,7 +137,7 @@
   bottom: 9px;
   width: 2px;
   border-radius: var(--radius-full);
-  background: var(--orange-500);
+  background: var(--accent);
 }
 
 .sbx-spotlight__avatar {
@@ -147,9 +147,9 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-full);
   overflow: hidden;
-  font-size: var(--text-2xs);
+  font-size: calc(10px * var(--ui-scale));
   font-weight: var(--weight-semibold);
   color: var(--white);
 }
@@ -181,7 +181,7 @@
 /* The characters the query actually matched. Weight and colour only: a
    background chip on every other letter of a fuzzy hit is confetti. */
 .sbx-spotlight__hit {
-  color: var(--orange-500);
+  color: var(--accent);
   font-weight: var(--weight-semibold);
 }
 
@@ -254,8 +254,8 @@
 
 @media (hover: hover) {
   .sbx-spotlight__action:hover {
-    background: var(--orange-500);
-    border-color: var(--orange-500);
+    background: var(--accent);
+    border-color: var(--accent);
     color: var(--text-on-accent);
   }
 }

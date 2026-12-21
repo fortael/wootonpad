@@ -3,6 +3,7 @@
        branch, because a branch is checked out in a tree. -->
   <div v-if="trees.length > 1" class="pv-tree">
     <form v-if="naming" class="pv-tree" @submit.prevent="saveAlias">
+      <TreeGlyphPicker :project="current" />
       <input
         ref="inputRef"
         v-model="alias"
@@ -17,7 +18,7 @@
     </form>
     <template v-else>
       <div class="pv-branch-wrap">
-        <SbIcon class="pv-branch-icon" name="folder-tree" :size="13" />
+        <TreeGlyph class="pv-branch-icon" :project="current" />
         <select class="pv-branch-select pv-tree__select" :value="path" aria-label="Working tree" @change="$emit('pick', $event.target.value)">
           <option v-for="t in trees" :key="t.projectPath" :value="t.projectPath">{{ optionText(t) }}</option>
         </select>
@@ -35,6 +36,8 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
 import SbIcon from './SbIcon.vue';
+import TreeGlyph from './TreeGlyph.vue';
+import TreeGlyphPicker from './TreeGlyphPicker.vue';
 import { treeTitle } from '../worktrees.js';
 
 const props = defineProps({

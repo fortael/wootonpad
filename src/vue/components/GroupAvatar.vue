@@ -1,5 +1,5 @@
 <template>
-  <!-- One square, tiled. The grid shape comes off the count, so two groups of
+  <!-- One disc, tiled. The grid shape comes off the count, so two groups of
        different sizes never draw the same picture even before their colours
        are compared. -->
   <span
@@ -38,7 +38,7 @@ const props = defineProps({
 /**
  * Past four, a tile is smaller than the letter in it.
  *
- * The square is an identifier, not a census: nobody counts the members off a
+ * The disc is an identifier, not a census: nobody counts the members off a
  * 28px mark, and a group of nine drawn as nine slivers is a smudge. Four is
  * what stays legible, and the fifth member is named in the places that have
  * room to name it — the group pane of the side panel, the tooltip a caller

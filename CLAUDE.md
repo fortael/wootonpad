@@ -88,7 +88,7 @@ WootonPad = **Electron app**. Session manager + IDE emulator for Claude Code CLI
 | `session-plan.js` | Claude's plan cards in the SDK chat, folded from its task tool calls — shared by main (whole transcript) and the renderer (live). Needs `CLAUDE_CODE_ENABLE_TODO_TOOLS`, set in `sdk-session.js`. The Claude desktop app's plan (`mcp__ccd_turn__*`) is folded into the same cards |
 | `session-tasks.js` | What a session runs right now — sub-agents and commands, in front or behind — folded from the SDK stream in `sdk-session.js`. Drawn under the call's row (`paintTasks`) and in Background tasks, with Stop and Move to background. The Stop of a turn leaves them running (`perTaskStopAffordance`) |
 | `RewindDialog.vue` | Files put back to before a message (`rewindSdkFiles`: only what Claude edited, never what a command did) |
-| `project-instructions.js` | A project's CLAUDE.md and CLAUDE.local.md — the second only for this machine, kept out of git through `.git/info/exclude`. In Todos and plans |
+| `project-instructions.js` | A project's CLAUDE.md and CLAUDE.local.md — the second only for this machine, kept out of git through `.git/info/exclude`. In the side panel's Working tree pane |
 | `src/vue/agent-message.js` | User turns nobody typed: a sub-agent's report, a background task's end, a skill's instructions, and prompts queued mid-turn. Drawn by `renderAgentMessage` in `message-render.js` |
 | `turn-changes.js` | The "Changed N files" card under a chat answer: which turns earn one (a finished plan, or 3+ files and 150+ lines) and what they changed, from the transcript's own edit results — not git. Read by `transcript-window.js`, drawn by `ChangesCard.vue` |
 | `todo-due.js` | Due dates on TODO notes: parsing, status, labels, Buddy's agenda — shared by main and the renderer |
@@ -97,6 +97,7 @@ WootonPad = **Electron app**. Session manager + IDE emulator for Claude Code CLI
 | `dev-reload.js` | Running from source only: relaunch on a main-process edit, reload the window on a rebuilt bundle |
 | `project-files.js` | The assistant's only file access: one directory listing or one file (≤64 KB) inside a known project or group; refuses `..`, symlinks, secrets, binaries |
 | `public/app.js` | Renderer entry; top-level state, routing between sidebar views |
+| `public/accent.js` | The accent color (`accentColor`, Settings → Interface): sets `--accent-base`, from which the CSS makes `--accent` and `--accent-soft`. Interactive things use those; `--orange-*` is only for "waiting on you" and warnings |
 | `public/sidebar.js` | Left sidebar: project/session list, search, starred/archived filters |
 | `public/terminal-manager.js` | xterm.js instances, PTY attach/detach, grid view |
 | `public/viewer-panel.js` | Right panel: file viewer + diff review UI (CodeMirror) |
@@ -121,7 +122,8 @@ drawn as a group of them, its main tree included. A tree's alias — its label,
 what is worked on there — is shown under its folder name (`TreeName.vue`), never
 in its place, and is
 `wooton-alias` in its folder inside `.git` (git has no description for a tree),
-so it goes when the tree does. Removed trees stay under their project while they
+so it goes when the tree does. Its icon and color are `wooton-icon` beside it
+(`tree-icons.js` has what can be picked; `TreeGlyph.vue` draws it). Removed trees stay under their project while they
 have sessions: the `worktreeParents` setting remembers whose they were. Agents
 get `list_worktrees`, `create_worktree`, `set_worktree_alias` and
 `remove_worktree` (asks first).
@@ -132,7 +134,7 @@ out there (`branch.<name>.wooton-link`, one line each) — a branch can be in on
 tree at a time, so each tree has its own. Task numbers are also read from the
 label, or from the branch when the label has none; `taskBaseUrl` (Settings →
 Integrations) says where they lead. Shown in the session header and in the side
-panel's Todos and plans (`WorkLinks.vue`); agents get `work_context` and
+panel's Working tree pane (`WorkLinks.vue`); agents get `work_context` and
 `link_work`. A request opened by a session (`glab mr create`, `gh pr create`, or
 a push the server answers with one) is saved from the PostToolUse hook, if its
 address is one of the tree's remotes.

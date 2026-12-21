@@ -112,7 +112,7 @@
   height: 13px;
   margin-top: -5px;
   border-radius: var(--radius-full);
-  background: var(--orange-500);
+  background: var(--accent);
   border: none;
   transition: transform var(--duration-fast) var(--ease-standard);
 }

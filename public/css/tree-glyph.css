@@ -1,0 +1,89 @@
+/* A working tree's glyph — TreeGlyph.vue — and where it is picked,
+   TreeGlyphPicker.vue. The names are TREE_COLORS in tree-icons.js. */
+
+:root {
+  --glyph-red: #f0716b;
+  --glyph-orange: #f2934b;
+  --glyph-amber: #e9b93a;
+  --glyph-green: #4cc98a;
+  --glyph-teal: #3fc1c4;
+  --glyph-blue: #5b9dff;
+  --glyph-purple: #ab86f0;
+  --glyph-pink: #ec78b4;
+}
+
+[data-theme='light'] {
+  --glyph-red: #d3423c;
+  --glyph-orange: #d0661f;
+  --glyph-amber: #a87508;
+  --glyph-green: #15895a;
+  --glyph-teal: #0f8389;
+  --glyph-blue: #2e6fd6;
+  --glyph-purple: #7146c4;
+  --glyph-pink: #c23d82;
+}
+
+.sbx-glyph { flex: none; }
+
+/* Two classes: a bar that greys its icons must not take the color off. */
+.sb-icon.sbx-glyph--red, .sbx-glyphs .sbx-glyph--red { color: var(--glyph-red); }
+.sb-icon.sbx-glyph--orange, .sbx-glyphs .sbx-glyph--orange { color: var(--glyph-orange); }
+.sb-icon.sbx-glyph--amber, .sbx-glyphs .sbx-glyph--amber { color: var(--glyph-amber); }
+.sb-icon.sbx-glyph--green, .sbx-glyphs .sbx-glyph--green { color: var(--glyph-green); }
+.sb-icon.sbx-glyph--teal, .sbx-glyphs .sbx-glyph--teal { color: var(--glyph-teal); }
+.sb-icon.sbx-glyph--blue, .sbx-glyphs .sbx-glyph--blue { color: var(--glyph-blue); }
+.sb-icon.sbx-glyph--purple, .sbx-glyphs .sbx-glyph--purple { color: var(--glyph-purple); }
+.sb-icon.sbx-glyph--pink, .sbx-glyphs .sbx-glyph--pink { color: var(--glyph-pink); }
+
+.sbx-glyphbtn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--hit-xs);
+  height: var(--hit-xs);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--surface-card-hover);
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+.sbx-glyphbtn:hover,
+.sbx-glyphbtn[aria-expanded='true'] { background: color-mix(in srgb, var(--text-primary) 14%, transparent); }
+
+.sbx-glyphs { gap: var(--space-2); padding: var(--space-3); }
+
+.sbx-glyphs__colors { display: flex; justify-content: space-between; }
+
+.sbx-glyphs__color {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-full);
+  background: currentColor;
+  color: var(--text-disabled);
+  cursor: pointer;
+}
+.sbx-glyphs__color.is-on { box-shadow: 0 0 0 2px var(--surface-panel-raised), 0 0 0 4px currentColor; }
+
+.sbx-glyphs__grid { display: grid; grid-template-columns: repeat(7, 30px); gap: 2px; }
+
+.sbx-glyphs__icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.sbx-glyphs__icon:hover { background: var(--surface-card-hover); }
+.sbx-glyphs__icon.is-on { background: color-mix(in srgb, currentColor 20%, transparent); }
+
+.sbx-glyphbtn:focus-visible,
+.sbx-glyphs button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }

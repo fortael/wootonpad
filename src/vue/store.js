@@ -149,7 +149,7 @@ export const store = reactive({
   // across a session switch. Keeping the shell open and stepping through
   // sessions is the point — the pane stays, its contents re-scope to whatever
   // session is now in front. null means closed.
-  sidePanelTab: null,            // null | 'group' | 'changes' | 'todos' | 'tasks' | 'containers' | 'shell'
+  sidePanelTab: null,            // null | 'group' | 'changes' | 'tree' | 'todos' | 'tasks' | 'containers' | 'shell'
   // The same panel beside the Chat tab's assistant, with its own open pane —
   // see side-panel-tabs.js. Only 'todos' and 'tasks' apply there.
   chatSidePanelTab: null,

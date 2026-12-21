@@ -11,9 +11,17 @@
 /* ── Sidebar row ──────────────────────────────────────────────────────
    `active` (green) means "this is the account WootonPad is running on".
    `--selected` means "this is the one the panel is showing" — a different
-   question, so a different mark: the focus accent down the leading edge. */
-.session-item.account-item--selected .session-row {
-  box-shadow: inset 2px 0 0 var(--border-focus);
+   question, so a different mark: a small pip at the leading edge. */
+.session-item.account-item--selected::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 50%;
+  width: 3px;
+  height: 16px;
+  margin-top: -8px;
+  border-radius: var(--radius-full);
+  background: var(--border-focus);
 }
 
 /* ── Shell ────────────────────────────────────────────────────────────

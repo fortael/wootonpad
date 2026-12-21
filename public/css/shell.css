@@ -40,8 +40,6 @@
   align-items: stretch;
   height: var(--topnav-height);
   flex-shrink: 0;
-  background: var(--surface-panel);
-  border-bottom: 1px solid var(--border-subtle);
   padding: 0 8px 0 10px;
   gap: 10px;
   -webkit-app-region: drag;
@@ -72,8 +70,6 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  padding-right: 10px;
-  border-right: 1px solid var(--border-subtle);
   position: relative;
 }
 
@@ -93,7 +89,7 @@
 
 .sbx-topnav__tabs {
   display: flex;
-  align-items: stretch;
+  align-items: center;
   gap: 2px;
   flex: 1;
   min-width: 0;
@@ -107,10 +103,11 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 9px;
+  height: 28px;
+  padding: 0 10px;
   border: none;
   background: transparent;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   cursor: pointer;
   flex-shrink: 0;
   color: var(--text-tertiary);
@@ -122,7 +119,7 @@
 }
 .sbx-topnav__tab:hover { background: var(--surface-card); }
 .sbx-topnav__tab.is-active {
-  background: transparent;
+  background: var(--glass-tab);
   color: var(--text-primary);
   font-weight: var(--weight-semibold);
 }
@@ -133,7 +130,6 @@
   padding: 0 4px;
   border-radius: var(--radius-full);
   background: var(--surface-card-hover);
-  border: 1px solid var(--border-subtle);
   font-family: var(--font-mono);
   font-size: 9px;
   color: var(--text-tertiary);
@@ -144,30 +140,16 @@
 
 /* Unread messages behind this tab — the same filled circle the rows use. */
 .sbx-topnav__tab-badge.is-unread {
-  background: var(--orange-500);
-  border-color: transparent;
-  color: #fff;
+  background: var(--accent);
+  color: var(--text-on-accent);
   font-weight: var(--weight-semibold);
 }
-
-.sbx-topnav__tab-underline {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 0;
-  height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: transparent;
-  transition: background var(--duration-fast) var(--ease-standard);
-}
-.sbx-topnav__tab.is-active .sbx-topnav__tab-underline { background: var(--orange-500); }
 
 .sbx-topnav__utils {
   display: flex;
   align-items: center;
   gap: 2px;
   padding-left: 8px;
-  border-left: 1px solid var(--border-subtle);
 }
 
 .sbx-topnav__util {
@@ -195,8 +177,6 @@
   align-items: center;
   gap: 6px;
   padding: 10px 0;
-  background: var(--surface-panel);
-  border-right: 1px solid var(--border-subtle);
 }
 
 .sbx-rail__divider {
@@ -250,7 +230,7 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-full);
   background: transparent;
   border: 1px solid transparent;
   opacity: 0.78;
@@ -258,7 +238,7 @@
               border-color var(--duration-fast) var(--ease-standard);
 }
 .sbx-rail__item:hover { opacity: 1; border-color: var(--border-default); }
-.sbx-rail__item.is-active { opacity: 1; border-color: var(--orange-500); }
+.sbx-rail__item.is-active { opacity: 1; border-color: var(--accent); }
 
 .sbx-rail__empty {
   margin: 0;
@@ -272,7 +252,7 @@
 .sbx-rail__avatar {
   width: 26px;
   height: 26px;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-full);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -294,7 +274,7 @@
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  border: 2px solid var(--surface-panel);
+  border: 2px solid var(--glass-solid);
   box-sizing: content-box;
 }
 
@@ -306,7 +286,7 @@
   height: 13px;
   padding: 0 3px;
   border-radius: var(--radius-full);
-  background: var(--orange-500);
+  background: var(--accent);
   color: var(--surface-panel);
   font-family: var(--font-mono);
   font-size: 9px;
@@ -314,7 +294,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 2px solid var(--surface-panel);
+  border: 2px solid var(--glass-solid);
   box-sizing: content-box;
 }
 
@@ -326,7 +306,7 @@
   max-width: 100%;
   margin-top: var(--space-2);
   padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--border-subtle);
+  border: none;
   border-radius: var(--radius-xs);
   background: var(--surface-card);
   color: var(--text-disabled);
@@ -371,7 +351,6 @@
   padding: var(--space-3);
   margin-bottom: var(--space-2);
   background: var(--surface-card);
-  border: var(--border-width-hairline) solid var(--border-default);
   border-radius: var(--radius-sm);
 }
 
@@ -606,5 +585,5 @@
   width: 1px;
   height: 16px;
   margin: 0 var(--space-2);
-  background: var(--border-default, var(--border-subtle));
+  background: var(--glass-line);
 }

@@ -22,7 +22,6 @@
           class="sbx-topnav__tab-badge"
           :class="{ 'is-unread': tab.badgeKind === 'unread' }"
         >{{ tab.badge }}</span>
-        <span class="sbx-topnav__tab-underline"></span>
       </button>
       </template>
     </div>

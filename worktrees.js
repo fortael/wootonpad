@@ -13,8 +13,11 @@
 
 const path = require('path');
 const { LINK_KEY } = require('./work-links');
+const { parseGlyph } = require('./tree-icons');
 
 const ALIAS_FILE = 'wooton-alias';
+/** Its icon and color, kept the same way — tree-icons.js. */
+const GLYPH_FILE = 'wooton-icon';
 const ALIAS_MAX = 120;
 /** How long an answer is good for; one refresh asks about a tree many times. */
 const TTL_MS = 2000;
@@ -96,6 +99,7 @@ function createWorktrees({ fs, hostPath = p => p, now = Date.now }) {
       name: baseName(root),
       branch,
       alias: read(lib(own).join(own, ALIAS_FILE)) || '',
+      ...parseGlyph(read(lib(own).join(own, GLYPH_FILE))),
       links: config.links.get(branch) || [],
       remotes: config.remotes,
     };
@@ -139,13 +143,12 @@ function createWorktrees({ fs, hostPath = p => p, now = Date.now }) {
     }
   }
 
-  /** Name the tree `folder` is in; an empty alias takes the name off. */
-  function setAlias(folder, alias) {
+  /** Keep a line of ours with the tree `folder` is in; an empty one takes the file away. */
+  function keep(folder, name, text, change) {
     const tree = treeAround(folder);
     if (!tree) return { ok: false, error: `Not in a git working tree: ${folder}` };
     const { own } = gitDirs(tree.path);
-    const text = String(alias || '').replace(/\s+/g, ' ').trim().slice(0, ALIAS_MAX);
-    const file = hostPath(lib(own).join(own, ALIAS_FILE));
+    const file = hostPath(lib(own).join(own, name));
     try {
       if (text) fs.writeFileSync(file, text + '\n');
       else fs.rmSync(file, { force: true });
@@ -153,10 +156,22 @@ function createWorktrees({ fs, hostPath = p => p, now = Date.now }) {
       return { ok: false, error: err.message };
     }
     cache.clear();
-    return { ok: true, tree: { ...tree, alias: text } };
+    return { ok: true, tree: { ...tree, ...change } };
   }
 
-  return { treesOf, treeAt, treeAround, setAlias, forget: () => cache.clear() };
+  /** Name the tree `folder` is in; an empty alias takes the name off. */
+  function setAlias(folder, alias) {
+    const text = String(alias || '').replace(/\s+/g, ' ').trim().slice(0, ALIAS_MAX);
+    return keep(folder, ALIAS_FILE, text, { alias: text });
+  }
+
+  /** Give the tree `folder` is in an icon and a color; neither has to be there. */
+  function setGlyph(folder, { icon, color } = {}) {
+    const glyph = parseGlyph(`${icon || ''} ${color || ''}`);
+    return keep(folder, GLYPH_FILE, [glyph.icon, glyph.color].filter(Boolean).join(' '), glyph);
+  }
+
+  return { treesOf, treeAt, treeAround, setAlias, setGlyph, forget: () => cache.clear() };
 }
 
 /**
@@ -164,7 +179,7 @@ function createWorktrees({ fs, hostPath = p => p, now = Date.now }) {
  * main projects that are missing: opening a project shows all of its trees,
  * those nothing has been done in yet included.
  *
- * Each gets `tree: { name, alias, branch, links, gone }`, and a linked one
+ * Each gets `tree: { name, alias, icon, color, branch, links, gone }`, and a linked one
  * `worktreeOf`, the main tree's path.
  *
  * @param {Map<string, object>} projects  by path; added to and trimmed in place
@@ -176,7 +191,7 @@ function createWorktrees({ fs, hostPath = p => p, now = Date.now }) {
  */
 function groupTrees(projects, { worktrees, hidden, showHidden = false, parents, remember, entry }) {
   const mains = new Set();
-  const label = t => ({ name: t.name, alias: t.alias, branch: t.branch, links: t.links, gone: false });
+  const label = t => ({ name: t.name, alias: t.alias, icon: t.icon, color: t.color, branch: t.branch, links: t.links, gone: false });
   for (const [root, project] of [...projects]) {
     if (project.isGroupContainer) continue;
     const tree = worktrees.treeAt(root);
@@ -209,4 +224,4 @@ function groupTrees(projects, { worktrees, hidden, showHidden = false, parents, 
   }
 }
 
-module.exports = { createWorktrees, groupTrees, ALIAS_FILE };
+module.exports = { createWorktrees, groupTrees, ALIAS_FILE, GLYPH_FILE };

@@ -124,10 +124,10 @@
           :key="tree.projectPath"
           class="project-tree"
           :class="{ active: tree.projectPath === activeProjectPath, 'is-hidden': tree.hidden }"
-          :title="tree.projectPath"
+          :title="[tree.projectPath, tree.tree?.branch].filter(Boolean).join(' · ')"
           @click="openProject(tree)"
         >
-          <SbIcon name="git-branch" :size="12" tone="muted" />
+          <TreeGlyph :project="tree" />
           <TreeName :ref="el => holdName(tree, el)" :project="tree" />
           <span class="project-tree__spacer"></span>
           <ChangeCounts v-if="!tree.hidden" :info="projectInfo[tree.projectPath]" say-clean />
@@ -248,6 +248,7 @@ import SbIcon from './SbIcon.vue';
 import { matchProjectPaths } from '../project-search.js';
 import { splitTrees } from '../worktrees.js';
 import TreeName from './TreeName.vue';
+import TreeGlyph from './TreeGlyph.vue';
 import ChangeCounts from './ChangeCounts.vue';
 
 const props = defineProps({

@@ -19,6 +19,9 @@ export const TABS = [
   // offered beside Buddy.
   { id: 'memory', label: "Buddy's memory", icon: 'brain' },
   { id: 'changes', label: 'Uncommitted changes', icon: 'file-diff' },
+  // What the session's working tree is for — its label, task and links — and
+  // what Claude is told there.
+  { id: 'tree', label: 'Working tree', icon: 'tree-pine' },
   { id: 'todos', label: 'TODOs and plans', icon: 'list-todo' },
   // Sub-agents have transcripts but no session rows, so this rail is the only
   // place in the app they are visible at all.

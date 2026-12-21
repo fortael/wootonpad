@@ -172,10 +172,10 @@
   width: 16px;
   height: 16px;
   flex-shrink: 0;
-  border-radius: var(--radius-xs);
-  font-size: calc(9px * var(--ui-scale));
+  border-radius: var(--radius-full);
+  font-size: calc(7.5px * var(--ui-scale));
   font-weight: var(--weight-bold);
-  letter-spacing: var(--tracking-wide);
+  letter-spacing: var(--tracking-normal);
   color: var(--white);
   opacity: 0.88;
   display: inline-flex;
@@ -436,7 +436,7 @@ body.hide-avatars .sbx-board__avatar { display: none; }
   font-weight: var(--weight-medium);
   color: var(--text-secondary);
   background: var(--surface-card);
-  border: var(--border-width-hairline) solid var(--border-subtle);
+  border: var(--border-width-hairline) solid transparent;
   border-radius: var(--radius-full);
   cursor: pointer;
   white-space: nowrap;
@@ -447,8 +447,8 @@ body.hide-avatars .sbx-board__avatar { display: none; }
 
 @media (hover: hover) {
   .sbx-boardside__action:not(:disabled):hover {
-    background: var(--orange-500);
-    border-color: var(--orange-500);
+    background: var(--accent);
+    border-color: var(--accent);
     color: var(--text-on-accent);
   }
 }
@@ -461,8 +461,8 @@ body.hide-avatars .sbx-board__avatar { display: none; }
 /* Runs for as long as the CLI takes, so the button says so rather than sitting
    there looking clickable. */
 .sbx-boardside__action.is-busy {
-  color: var(--orange-500);
-  border-color: color-mix(in srgb, var(--orange-500) 45%, transparent);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   animation: sbx-boardside-pulse 1.4s var(--ease-standard) infinite;
 }
 
@@ -583,7 +583,6 @@ body.hide-avatars .sbx-board__avatar { display: none; }
 
 .sbx-boardside__proj.is-active {
   background: var(--surface-selected);
-  border-color: color-mix(in srgb, var(--green-500) 30%, transparent);
 }
 
 .sbx-boardside__projname {
@@ -651,7 +650,7 @@ body.hide-avatars .sbx-board__avatar { display: none; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-full);
   border: var(--border-width-hairline) dashed var(--border-default);
   color: var(--text-disabled);
 }
@@ -660,10 +659,10 @@ body.hide-avatars .sbx-board__avatar { display: none; }
   width: 18px;
   height: 18px;
   flex: none;
-  border-radius: var(--radius-xs);
-  font-size: calc(9px * var(--ui-scale));
+  border-radius: var(--radius-full);
+  font-size: calc(8px * var(--ui-scale));
   font-weight: var(--weight-bold);
-  letter-spacing: var(--tracking-wide);
+  letter-spacing: var(--tracking-normal);
   color: var(--white);
   display: inline-flex;
   align-items: center;

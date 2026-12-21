@@ -4,7 +4,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { createWorktrees, groupTrees, ALIAS_FILE } = require('../worktrees');
+const { createWorktrees, groupTrees, ALIAS_FILE, GLYPH_FILE } = require('../worktrees');
+const { TREE_ICONS, TREE_COLORS } = require('../tree-icons');
 
 /** A repository with two linked trees: one beside it, one somewhere else. */
 function repo(t) {
@@ -40,6 +41,32 @@ test('a submodule and a plain folder are nobody\'s tree', (t) => {
   assert.deepEqual(trees.treesOf(sub), []);
   assert.deepEqual(trees.treesOf(home), []);
   assert.ok(trees.treeAt(main));
+});
+
+test('an icon and a color are kept beside the alias, and only known ones', (t) => {
+  const { main, beside, git, trees } = repo(t);
+  const glyph = p => { const { icon, color, alias } = trees.treeAt(p); return { icon, color, alias }; };
+  trees.setAlias(beside, 'Retry');
+  assert.equal(trees.setGlyph(beside, { icon: 'tree-pine', color: 'green' }).tree.icon, 'tree-pine');
+  assert.deepEqual(glyph(beside), { icon: 'tree-pine', color: 'green', alias: 'Retry' });
+  assert.deepEqual(glyph(main), { icon: '', color: '', alias: '' });
+  trees.setGlyph(beside, { icon: '../x', color: 'blue' });
+  assert.deepEqual(glyph(beside), { icon: '', color: 'blue', alias: 'Retry' });
+  const projects = new Map([[main, { sessions: [] }]]);
+  groupTrees(projects, { worktrees: trees, hidden: new Set(), parents: {}, remember() {}, entry: p => ({ projectPath: p, sessions: [] }) });
+  assert.equal(projects.get(beside).tree.color, 'blue');
+  trees.setGlyph(beside, {});
+  assert.ok(!execFileSync('find', [path.join(main, '.git'), '-name', GLYPH_FILE]).toString());
+  assert.equal(git('status', '--porcelain'), '');
+});
+
+test('every icon and color on offer can be drawn', () => {
+  const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+  const drawn = read('src/vue/lucide-icons.js');
+  const css = read('public/css/tree-glyph.css');
+  assert.equal(new Set(TREE_ICONS).size, 42);
+  for (const name of TREE_ICONS) assert.ok(drawn.includes(`"${name}": "<`), name);
+  for (const name of TREE_COLORS) assert.ok(css.includes(`.sb-icon.sbx-glyph--${name},`), name);
 });
 
 test('an alias is kept in git, invisible to status, and leaves with the tree', (t) => {

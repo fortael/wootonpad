@@ -14,10 +14,8 @@
         <div class="sbx-sesshead__text">
           <div class="sbx-sesshead__titlerow">
             <span class="sbx-sesshead__title">Buddy</span>
-            <span class="sbx-sesshead__sep">·</span>
-            <span class="sbx-sesshead__project">workspace</span>
           </div>
-          <span class="sbx-sesshead__ai">Starts, steers and tidies your sessions — assigns the work, does none itself</span>
+          <span class="sbx-sesshead__sub">Starts, steers and tidies your sessions — assigns the work, does none itself</span>
         </div>
       </div>
 

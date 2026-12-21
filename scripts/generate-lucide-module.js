@@ -3,6 +3,7 @@
 // renderer never reaches for a CDN. Re-run after adding a name to ICONS.
 const fs = require('fs');
 const path = require('path');
+const { TREE_ICONS } = require('../tree-icons');
 
 const ICONS = [
   // TopNav / CollapsedRail
@@ -42,12 +43,17 @@ const ICONS = [
   'archive-restore',
   // SDK chat — files put back to how they were at a message
   'rotate-ccw',
+  // What a working tree can be marked with
+  // Saved links of a tree
+  'link',
+  ...TREE_ICONS,
 ];
 
 const SRC = path.join(__dirname, '..', 'node_modules', 'lucide-static', 'icons');
 const OUT = path.join(__dirname, '..', 'src', 'vue', 'lucide-icons.js');
 
-const entries = ICONS.map((name) => {
+const names = [...new Set(ICONS)];
+const entries = names.map((name) => {
   const file = path.join(SRC, `${name}.svg`);
   if (!fs.existsSync(file)) throw new Error(`lucide icon not found: ${name}`);
   // Keep only the glyph body — SbIcon.vue supplies <svg> with its own sizing.
@@ -66,4 +72,4 @@ ${entries}
 };
 `);
 
-console.log(`wrote ${OUT} (${ICONS.length} icons)`);
+console.log(`wrote ${OUT} (${names.length} icons)`);
