@@ -36,6 +36,8 @@
 
   --accent: oklch(from var(--accent-base) clamp(0.57, calc(l - 0.08), 0.65) c h);
   --accent-soft: oklch(from var(--accent-base) clamp(0.6, l, 0.76) c h);
+  /* How much of the accent the user's own messages carry; 16% on dark. */
+  --user-tint: 12%;
 
   /* Semantic surfaces — workspace is grey, panels are paper */
   --surface-app: var(--paper-200);

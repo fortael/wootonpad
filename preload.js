@@ -237,6 +237,7 @@ contextBridge.exposeInMainWorld('api', {
   // composer-attachments.js. `sendInput` above stays the PTY's channel.
   sdkSendPrompt: (sessionId, content, uuid) => ipcRenderer.invoke('sdk-send-prompt', sessionId, content, uuid),
   sdkQueuedPrompts: (sessionId) => ipcRenderer.invoke('sdk-queued-prompts', sessionId),
+  sdkSendQueuedNow: (sessionId, uuid) => ipcRenderer.invoke('sdk-send-queued-now', sessionId, uuid),
   sdkRewindFiles: (sessionId, messageId, dryRun) => ipcRenderer.invoke('sdk-rewind-files', sessionId, messageId, dryRun),
   projectInstructions: (projectPath) => ipcRenderer.invoke('project-instructions', projectPath),
   readProjectInstructions: (projectPath, scope) => ipcRenderer.invoke('read-project-instructions', projectPath, scope),
@@ -246,6 +247,7 @@ contextBridge.exposeInMainWorld('api', {
   sdkSuggestion: (sessionId) => ipcRenderer.invoke('sdk-suggestion', sessionId),
   sdkTasks: (sessionId) => ipcRenderer.invoke('sdk-tasks', sessionId),
   sdkStopTask: (sessionId, taskId) => ipcRenderer.invoke('sdk-stop-task', sessionId, taskId),
+  sdkTaskOutput: (sessionId, taskId) => ipcRenderer.invoke('sdk-task-output', sessionId, taskId),
   sdkBackgroundTask: (sessionId, toolUseId) => ipcRenderer.invoke('sdk-background-task', sessionId, toolUseId),
   onSdkTasksChanged: (callback) => subscribe('sdk-tasks-changed', callback),
   sdkInterrupt: (sessionId) => ipcRenderer.invoke('sdk-interrupt', sessionId),

@@ -240,7 +240,14 @@ async function startSdkSession(sessionId, opts) {
     // A prompt sent from a phone over Remote Control is only reported with
     // this on; without it the chat shows an answer to nothing. It also echoes
     // the prompts sent from here, which isOwnEcho takes back out.
-    extraArgs: { 'replay-user-messages': null },
+    //
+    // Without `thinking-display` a session run this way gets its thinking
+    // blocks empty. The flag rather than the `thinking` option, which would also
+    // turn thinking on for someone who has it off; the `showThinkingSummaries`
+    // setting is not read here.
+    extraArgs: { 'replay-user-messages': null, 'thinking-display': 'summarized' },
+    // What a sub-agent is doing, in a line, about every 30 s — see foldTask.
+    agentProgressSummaries: true,
     // The CLI runs as a child process; without this its stderr goes nowhere
     // and a session that fails to start is indistinguishable from one that is
     // simply quiet.
@@ -492,6 +499,8 @@ function route(entry, message, opts) {
     }
   }
 
+  if (message.type === 'system' && message.subtype === 'init') entry.capabilities = message.capabilities || [];
+
   if (message.type === 'system' && message.subtype === 'bridge_state') noteRemoteState(entry, message);
 
   // Out of the queue: the CLI says so, or echoes the prompt as it begins.
@@ -545,6 +554,21 @@ function queuedSdkInput(sessionId) {
   return [...(find(sessionId)?.queued || [])].map(([uuid, content]) => ({ uuid, content }));
 }
 
+/**
+ * Stop the turn that runs and begin this waiting prompt. The SDK has the method
+ * and leaves it out of its types. A CLI that does not know it would take it for
+ * a plain Stop, so it is asked for only where the session says it can.
+ */
+async function sendSdkQueuedNow(sessionId, uuid) {
+  const entry = find(sessionId);
+  // Taken up between the click and here.
+  if (entry && !entry.queued.has(uuid)) return { ok: true };
+  if (entry && !(entry.capabilities?.includes('interrupt_send_now_v1') && typeof entry.query?.sendQueuedNow === 'function')) {
+    return { ok: false, error: 'This version of Claude Code cannot do that. The prompt goes after the current turn' };
+  }
+  return sdkControl(sessionId, q => q.sendQueuedNow(uuid));
+}
+
 /** Stop the current turn without ending the session — the Escape key. */
 async function interruptSdkSession(sessionId) {
   const entry = find(sessionId);
@@ -581,6 +605,16 @@ const sdkSuggestion = sessionId => find(sessionId)?.suggestion || '';
 
 /** Stop one background task; its end arrives as a `task_notification`. */
 const stopSdkTask = (sessionId, taskId) => sdkControl(sessionId, q => q.stopTask(taskId));
+
+/**
+ * The end of what a command has printed so far (the CLI gives the last 8 KB).
+ * Another method the types leave out.
+ */
+const sdkTaskOutput = (sessionId, taskId) => sdkControl(sessionId, async (q) => {
+  if (typeof q.getTaskOutput !== 'function') throw new Error('This version of the Agent SDK cannot read it');
+  const res = await q.getTaskOutput(taskId);
+  return { output: String(res?.output || ''), truncated: !!res?.truncated };
+});
 
 /** Let the turn go on without waiting for this call, as Ctrl+B does. */
 const backgroundSdkTask = (sessionId, toolUseId) => sdkControl(sessionId, q => q.backgroundTasks(toolUseId));
@@ -823,10 +857,12 @@ module.exports = {
   sdkModRequest,
   sendSdkInput,
   queuedSdkInput,
+  sendSdkQueuedNow,
   interruptSdkSession,
   sdkTasks,
   sdkSuggestion,
   stopSdkTask,
+  sdkTaskOutput,
   backgroundSdkTask,
   rewindSdkFiles,
   reconnectSdkMcp,

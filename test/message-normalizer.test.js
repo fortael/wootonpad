@@ -74,6 +74,27 @@ test('a result closes the turn and reports whether it succeeded', () => {
   assert.equal(normalize({ type: 'result', subtype: 'error_during_execution', session_id: 's' })[0].ok, false);
 });
 
+test('a turn that failed says why, and one that was stopped does not', () => {
+  const said = (m) => normalize({ type: 'result', session_id: 's', ...m }).filter(i => i.kind === 'notice').map(i => i.text);
+  const note = '[ede_diagnostic] result_type=user';
+  assert.deepEqual(said({ subtype: 'error_max_turns', terminal_reason: 'max_turns', errors: ['Reached maximum number of turns (1)'] }),
+    ['The turn ended early: the limit on steps in one turn was reached']);
+  assert.deepEqual(said({ subtype: 'error_during_execution', terminal_reason: 'model_error', errors: [note, 'Boom'] }), ['The turn ended early: Boom']);
+  assert.deepEqual(said({ subtype: 'error_during_execution', terminal_reason: 'prompt_too_long', errors: [note] }), ['The turn ended early: prompt too long']);
+  assert.deepEqual(said({ subtype: 'error_during_execution', terminal_reason: 'aborted_streaming', errors: [note] }), []);
+  assert.deepEqual(said({ subtype: 'error_during_execution', errors: [note] }), []);
+  assert.deepEqual(said({ subtype: 'success', result: 'ok' }), []);
+});
+
+test("a sub-agent's own messages stay out of the chat", () => {
+  const from = (parent) => [
+    { type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'Look at the logs' }] } },
+    { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't', name: 'Bash', input: {} }] } },
+  ].map(m => normalize({ ...m, parent_tool_use_id: parent, session_id: 's' })[0].kind);
+  assert.deepEqual(from('toolu_1'), ['silent', 'silent']);
+  assert.deepEqual(from(null), ['text', 'tool_use']);
+});
+
 test('a text delta carries the token that was just written', () => {
   assert.deepEqual(normalize({
     type: 'stream_event',

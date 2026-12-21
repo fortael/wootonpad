@@ -6296,6 +6296,7 @@ ipcMain.handle('sdk-send-prompt', (_event, sessionId, content, uuid) => {
   return sdkSession.sendSdkInput(sessionId, content, uuid);
 });
 ipcMain.handle('sdk-queued-prompts', (_event, sessionId) => sdkSession.queuedSdkInput(sessionId));
+ipcMain.handle('sdk-send-queued-now', (_event, sessionId, uuid) => sdkSession.sendSdkQueuedNow(sessionId, uuid));
 
 // --- IPC: sdk-interrupt ---
 // The Escape key of an SDK session: stops the turn, keeps the session.
@@ -6303,6 +6304,7 @@ ipcMain.handle('sdk-queued-prompts', (_event, sessionId) => sdkSession.queuedSdk
 ipcMain.handle('sdk-tasks', (_event, sessionId) => sdkSession.sdkTasks(sessionId));
 ipcMain.handle('sdk-suggestion', (_event, sessionId) => sdkSession.sdkSuggestion(sessionId));
 ipcMain.handle('sdk-stop-task', (_event, sessionId, taskId) => sdkSession.stopSdkTask(sessionId, taskId));
+ipcMain.handle('sdk-task-output', (_event, sessionId, taskId) => sdkSession.sdkTaskOutput(sessionId, taskId));
 ipcMain.handle('sdk-background-task', (_event, sessionId, toolUseId) => sdkSession.backgroundSdkTask(sessionId, toolUseId));
 
 // --- IPC: files back to how they were at a message ---

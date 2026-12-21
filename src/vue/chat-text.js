@@ -33,6 +33,17 @@ export function previewLine(text, max = 120) {
   return flat.slice(0, max - 1).trimEnd() + '…';
 }
 
+/**
+ * The sentence being written now, for a line that follows a text as it grows.
+ * A very short one takes the one before it along: "Hmm." says nothing alone.
+ */
+export function latestSentence(text, max = 200) {
+  const parts = String(text || '').slice(-2000).split(/(?<=[.!?…])\s+|\n+/).map(s => s.trim()).filter(Boolean);
+  let last = parts.pop() || '';
+  if (last.length < 16 && parts.length) last = `${parts.pop()} ${last}`;
+  return previewLine(last, max);
+}
+
 // ── Mentions ──────────────────────────────────────────────────────
 //
 // `@path` and a leading `/command` are the two things a person types that name

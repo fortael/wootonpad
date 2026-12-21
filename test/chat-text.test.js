@@ -262,3 +262,11 @@ test('without a resolver, short ids stay text', async () => {
   const { findMentions } = await import('../src/vue/chat-text.js');
   assert.deepEqual(findMentions('dfbce3f1 — Pipelines'), []);
 });
+
+test('the line that follows a growing text shows the sentence being written', async () => {
+  const { latestSentence } = await import('../src/vue/chat-text.js');
+  assert.equal(latestSentence('First, the queue.\n\nNow the tests that cover'), 'Now the tests that cover');
+  assert.equal(latestSentence('The queue is empty here. Hmm'), 'The queue is empty here. Hmm');
+  assert.equal(latestSentence(''), '');
+  assert.ok(latestSentence('word '.repeat(200)).length <= 200);
+});

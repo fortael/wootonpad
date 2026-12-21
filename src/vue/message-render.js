@@ -394,6 +394,11 @@ function makeIcon(name, size = 13) {
   return svg;
 }
 
+/** A cloud with two bubbles under it. Lucide has no such glyph. */
+const THOUGHT_CLOUD = '<svg class="sb-icon jsonl-thinking-cloud" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+  + ' stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+  + '<path d="M17.5 16H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/><circle cx="7" cy="19.5" r="1.5"/><circle cx="3" cy="22" r=".75"/></svg>';
+
 /**
  * A thinking block, with the first line of the reasoning in its header.
  *
@@ -407,7 +412,7 @@ function makeThinking(text, startExpanded) {
   const header = el.querySelector('.jsonl-toggle');
   const preview = previewLine(text, 140);
   if (header) {
-    header.innerHTML = '<span class="jsonl-thinking-label">Thinking</span>'
+    header.innerHTML = THOUGHT_CLOUD + '<span class="jsonl-thinking-label">Thinking</span>'
       + (preview ? '<span class="jsonl-thinking-preview">' + escHtml(preview) + '</span>' : '');
   }
   return el;

@@ -308,7 +308,7 @@ import {
 } from '../composer-attachments.js';
 import { prepareImage } from '../composer-image.js';
 import { railBand, viewSpanOf, isPainted } from '../transcript-rail.js';
-import { isExternalPathToken, relativeTime } from '../chat-text.js';
+import { isExternalPathToken, latestSentence, relativeTime } from '../chat-text.js';
 import { matchProjects, projectMention } from '../project-mentions.js';
 import { promptButtons } from '../buddy-suggestions.js';
 import { openSidePanelFile } from '../side-panel-tabs.js';
@@ -633,11 +633,11 @@ function stickBottom() {
   el.scrollTop = BOTTOM;
 }
 
-// The working indicator, the current plan and the two paragraphs being streamed
+// The working indicator, the current plan and the paragraph being streamed
 // all live at the end of the transcript, in this order, so finished messages have to go in
 // front of them rather than after.
 function tailOrder() {
-  return [thinkEl, liveEl, ...planTail, workingEl];
+  return [liveEl, ...planTail, workingEl];
 }
 
 /** The first tail element still in the transcript — where finished work ends. */
@@ -709,9 +709,10 @@ function append(nodes) {
 /** @type {HTMLElement|null} the paragraph currently being written into */
 let liveEl = null;
 let liveText = '';
-/** @type {HTMLElement|null} the reasoning being written, above the answer */
-let thinkEl = null;
+/** The reasoning being written. Shown by the working row — see paintThought. */
 let thinkText = '';
+/** Whether it is opened to its full text. */
+let thinkOpen = false;
 /** @type {HTMLElement|null} the "working" row, last child while a turn runs */
 let workingEl = null;
 
@@ -759,23 +760,7 @@ function paintLive() {
   const el = bodyRef.value;
   if (!el) return;
 
-  // Reasoning first, because that is the order it is written in — and it is
-  // the half of a turn worth watching: it is where you find out Claude has
-  // misread the task, early enough to stop it.
-  if (thinkText) {
-    if (!thinkEl || thinkEl.parentNode !== el) {
-      thinkEl = document.createElement('div');
-      thinkEl.className = 'jsonl-entry jsonl-assistant sbx-think';
-      thinkEl.innerHTML = '<div class="sbx-think__head">'
-        + '<span class="sbx-think__spark"></span>Thinking</div>'
-        + '<div class="sbx-think__text"></div>';
-      insertTail(thinkEl, 0);
-    }
-    const body = thinkEl.lastElementChild;
-    body.textContent = thinkText;
-    // The box is capped, so the tail of the reasoning is what should show.
-    body.scrollTop = BOTTOM;
-  }
+  if (thinkText) paintWorking();
 
   if (liveText) {
     if (!liveEl || liveEl.parentNode !== el) {
@@ -784,7 +769,7 @@ function paintLive() {
       const body = document.createElement('div');
       body.className = 'jsonl-text';
       liveEl.appendChild(body);
-      insertTail(liveEl, 1);
+      insertTail(liveEl, 0);
     }
     liveEl.firstChild.innerHTML = renderJsonlText(liveText);
   }
@@ -802,7 +787,6 @@ function streamDelta(text) {
 
 function streamThinking(text) {
   if (!text || !bodyRef.value) return;
-  if (!thinkEl || thinkEl.parentNode !== bodyRef.value) thinkText = '';
   thinkText += text;
   schedulePaint();
 }
@@ -815,10 +799,10 @@ function endStream() {
   liveEl = null;
   liveText = '';
   // The finished `assistant` message carries the same reasoning as a block that
-  // can be folded; leaving this up as well would print it twice.
-  thinkEl?.remove();
-  thinkEl = null;
+  // can be folded; the working row lets go of it.
   thinkText = '';
+  thinkOpen = false;
+  paintWorking();
 }
 
 // ── The working row ───────────────────────────────────────────────
@@ -884,9 +868,11 @@ function paintWorking() {
   // made the one fixed thing on screen the twitchiest: the eye tracked a label
   // that was really a status feed, and the row's own state — is this turn still
   // alive — was the thing it stopped saying.
-  const doing = activity.value;
+  const thought = activity.value === 'Thinking' ? thinkText : '';
+  const doing = thought && !thinkOpen ? latestSentence(thought) : activity.value;
   if (workingParts.doing.textContent !== doing) workingParts.doing.textContent = doing;
   workingEl.classList.toggle('has-activity', !!doing);
+  paintThought(thought);
   const sent = input + cached;
   workingEl.title = output || sent
     ? [
@@ -894,6 +880,31 @@ function paintWorking() {
       sent && `${sent.toLocaleString()} sent — ${cached.toLocaleString()} cached, ${input.toLocaleString()} new`,
     ].filter(Boolean).join('\n')
     : '';
+}
+
+/**
+ * Claude's reasoning, while it is being written: the sentence it is on stands
+ * where the row says what is going on, and a click opens the whole of it below.
+ * It is where you find out Claude has misread the task, early enough to stop it.
+ */
+function paintThought(thought) {
+  const { doing, thought: box } = workingParts;
+  workingEl.classList.toggle('has-thought', !!thought);
+  doing.disabled = !thought;
+  if (thought) doing.setAttribute('aria-expanded', String(thinkOpen));
+  else doing.removeAttribute('aria-expanded');
+  // The box is capped, so its tail is what shows, unless someone scrolled up.
+  const follow = box.hidden || box.scrollHeight - box.scrollTop - box.clientHeight < 24;
+  box.hidden = !thought || !thinkOpen;
+  if (box.hidden || box.textContent === thought) return;
+  box.textContent = thought;
+  if (follow) box.scrollTop = BOTTOM;
+}
+
+function toggleThought() {
+  thinkOpen = !thinkOpen;
+  paintWorking();
+  stickBottom();
 }
 
 function setWorking(on) {
@@ -922,11 +933,14 @@ function setWorking(on) {
     + '<span class="sbx-working__label">Working</span>'
     + '<span class="sbx-working__meta"></span>'
     + '</div>'
-    + '<div class="sbx-working__doing"></div>';
+    + '<button type="button" class="sbx-working__doing" disabled></button>'
+    + '<div class="sbx-working__thought" hidden></div>';
   workingParts = {
     meta: workingEl.querySelector('.sbx-working__meta'),
     doing: workingEl.querySelector('.sbx-working__doing'),
+    thought: workingEl.querySelector('.sbx-working__thought'),
   };
+  workingParts.doing.addEventListener('click', toggleThought);
   el.appendChild(workingEl);
   paintWorking();
   // One second, because the elapsed count is in seconds. Cleared the moment the
@@ -1062,6 +1076,7 @@ function handle(message) {
   if (message?.type === 'user' || /^task_(started|updated)$/.test(message?.subtype || '')) noteLaunchedAgent(message);
   if (!bodyRef.value) return;
   const items = normalize(stripPlanCalls(message, planCallIds));
+  const wasReading = thinkOpen && !!thinkText;
 
   for (const item of items) {
     if (item.kind === 'unknown') unknownCount.value++;
@@ -1118,6 +1133,12 @@ function handle(message) {
   // Held so a result arriving later folds into its call rather than landing as
   // a loose block, and so the call can be told how long it took.
   const startedAt = String(Date.now());
+  // Opened while it was being written: it does not close on its reader.
+  const read = wasReading && frag.querySelector('.jsonl-thinking > .jsonl-toggle');
+  if (read) {
+    read.classList.add('expanded');
+    read.nextElementSibling.style.display = '';
+  }
   for (const node of frag.querySelectorAll('[data-tool-use-id]')) {
     node.dataset.startedAt = startedAt;
     toolNodes.set(node.dataset.toolUseId, node);
@@ -1344,6 +1365,13 @@ function markQueued(el, uuid) {
   const tag = document.createElement('span');
   tag.className = 'sbx-queued';
   tag.textContent = 'Queued';
+  const now = document.createElement('button');
+  now.type = 'button';
+  now.className = 'sbx-queued__now';
+  now.textContent = 'Send now';
+  now.title = 'Stop the current turn and start this one';
+  now.dataset.sendNow = uuid;
+  tag.appendChild(now);
   el.appendChild(tag);
 }
 
@@ -1355,6 +1383,16 @@ function settleQueued(uuid, label = '') {
   const tag = el.querySelector('.sbx-queued');
   if (label) tag.textContent = label;
   else tag?.remove();
+}
+
+async function sendNow(button) {
+  button.disabled = true;
+  const id = sessionId.value;
+  const res = await window.api.sdkSendQueuedNow(id, button.dataset.sendNow)
+    .catch(err => ({ ok: false, error: err.message }));
+  if (res?.ok || sessionId.value !== id) return;
+  button.disabled = false;
+  append(renderViewItems([{ kind: 'notice', level: 'warn', text: `Not sent now: ${res?.error || 'the session did not answer'}.` }], null, { at: Date.now() }));
 }
 
 /** Those sent before this view was opened: the transcript has them only once begun. */
@@ -2133,6 +2171,8 @@ async function openAgent(id) {
 function onBodyClick(event) {
   const back = event.target?.closest?.('.jsonl-rewind');
   if (back) { askRewind(back.dataset.rewind); return; }
+  const queuedNow = event.target?.closest?.('.sbx-queued__now');
+  if (queuedNow) { sendNow(queuedNow); return; }
   const agentLink = event.target?.closest?.('.sbx-agent-open');
   if (agentLink) { openAgent(agentLink.dataset.openAgent); return; }
   const act = event.target?.closest?.('.jsonl-tool-live__act');
@@ -2901,7 +2941,6 @@ onBeforeUnmount(() => {
   liveEl = null;
   workingEl = null;
   workingParts = null;
-  thinkEl = null;
   liveText = '';
   thinkText = '';
 });

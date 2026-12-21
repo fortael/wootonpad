@@ -320,6 +320,29 @@ test('a prompt is queued until the CLI takes it up, and a stopped session says i
   assert.equal(s.sdkSession.sendSdkInput('queue-1', 'three').gone, true);
 });
 
+test('a waiting prompt is sent now only by a CLI that can, and only while it waits', async () => {
+  const asked = [];
+  const s = await fakeSession('now-1', { sendQueuedNow: async (uuid) => { asked.push(uuid); return 'stopped'; } });
+  s.sdkSession.sendSdkInput('now-1', 'one', 'u1');
+  assert.equal((await s.sdkSession.sendSdkQueuedNow('now-1', 'u1')).ok, false);
+  await s.emit({ type: 'system', subtype: 'init', session_id: 'now-1', capabilities: ['interrupt_send_now_v1'] });
+  assert.equal((await s.sdkSession.sendSdkQueuedNow('now-1', 'u1')).ok, true);
+  await s.emit({ type: 'command_lifecycle', command_uuid: 'u1', state: 'started' });
+  assert.equal((await s.sdkSession.sendSdkQueuedNow('now-1', 'u1')).ok, true);
+  assert.deepEqual(asked, ['u1'], 'a prompt already begun must not be stopped');
+  s.end();
+  assert.equal((await s.sdkSession.sendSdkQueuedNow('now-1', 'u1')).ok, false);
+});
+
+test("a command's output is read from the session, or the reason it cannot be", async () => {
+  const s = await fakeSession('out-1', { getTaskOutput: async () => ({ output: 'line 1', truncated: true, total_bytes: 9000 }) });
+  assert.deepEqual(await s.sdkSession.sdkTaskOutput('out-1', 't'), { ok: true, value: { output: 'line 1', truncated: true } });
+  s.end();
+  const old = await fakeSession('out-2');
+  assert.equal((await old.sdkSession.sdkTaskOutput('out-2', 't')).ok, false);
+  old.end();
+});
+
 test('a suggestion is kept for a view opened later, until the next turn', async () => {
   const s = await fakeSession('suggest-1');
   const kept = () => s.sdkSession.sdkSuggestion('suggest-1');
@@ -341,5 +364,7 @@ test('a fallback model is passed on unless it is the model itself', async () => 
   assert.deepEqual(seen.map(o => o.fallbackModel), ['sonnet', undefined]);
   assert.equal(seen[0].env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, '1');
   assert.ok(seen[0].promptSuggestions && seen[0].enableFileCheckpointing);
+  assert.equal(seen[0].extraArgs['thinking-display'], 'summarized');
+  assert.equal(seen[0].agentProgressSummaries, true);
   sdkSession.configure({ loadSdk: null });
 });

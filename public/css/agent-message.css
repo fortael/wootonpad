@@ -109,3 +109,20 @@
 }
 .jsonl-tool-live__act:hover { border-color: var(--border-default); color: var(--text-primary); }
 .jsonl-tool-live__act:disabled { opacity: 0.5; cursor: default; }
+
+/* What a running command has printed, in its card in Background tasks. */
+.sbx-agent__output {
+  max-height: 240px;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2);
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--surface-input);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* The first of a card's buttons is pushed right; the next stands beside it. */
+.sbx-agent__head .jsonl-tool-live__act { margin-left: 0; font-size: var(--text-2xs); white-space: nowrap; }

@@ -680,9 +680,17 @@
               <span class="sbx-agent__dot is-running"></span>
               <span class="sbx-agent__type">{{ task.background ? 'background command' : 'command' }}</span>
               <span class="sbx-sidepanel__spacer"></span>
+              <button
+                v-if="task.kind === 'command'"
+                type="button"
+                class="jsonl-tool-live__act"
+                :aria-expanded="outputOf === task.id"
+                @click="toggleOutput(task.id)"
+              >{{ outputOf === task.id ? 'Hide output' : 'Output' }}</button>
               <button v-if="task.background" type="button" class="jsonl-tool-live__act" @click="stopTask(task.id, $event)">Stop</button>
             </span>
             <span class="sbx-agent__desc">{{ task.title }}</span>
+            <pre v-if="outputOf === task.id" ref="outputRef" class="sbx-agent__output">{{ outputText }}</pre>
           </div>
 
           <div v-if="!subagents.length && !commands.length" class="pv-empty">
@@ -1703,6 +1711,45 @@ function stopTask(id, event) {
   event.currentTarget.disabled = true;
   window.api.sdkStopTask(sessionId.value, id);
 }
+
+// ── What a command has printed ────────────────────────────────────
+//
+// One at a time, read again while it is open: the CLI answers when asked and
+// says nothing by itself.
+const OUTPUT_POLL_MS = 2000;
+const outputOf = ref('');
+const outputText = ref('');
+const outputRef = ref(null);
+let outputTimer = null;
+
+function toggleOutput(id) {
+  outputText.value = '';
+  outputOf.value = outputOf.value === id ? '' : id;
+}
+
+async function readOutput() {
+  const id = outputOf.value;
+  const res = await window.api.sdkTaskOutput(sessionId.value, id).catch(err => ({ ok: false, error: err.message }));
+  if (outputOf.value !== id) return;
+  const el = [outputRef.value].flat()[0];
+  const atEnd = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+  outputText.value = !res?.ok ? `Could not read the output: ${res?.error || 'no answer'}`
+    : (res.value.truncated ? '…\n' : '') + (res.value.output || 'Nothing printed yet');
+  if (!atEnd) return;
+  await nextTick();
+  const now = [outputRef.value].flat()[0];
+  if (now) now.scrollTop = now.scrollHeight;
+}
+
+watch([outputOf, tab], () => {
+  clearInterval(outputTimer);
+  if (!outputOf.value || tab.value !== 'tasks') return;
+  readOutput();
+  outputTimer = setInterval(readOutput, OUTPUT_POLL_MS);
+});
+// Over, or of another session: there is no card left to show it in.
+watch(commands, (list) => { if (!list.some(t => t.id === outputOf.value)) outputOf.value = ''; });
+onBeforeUnmount(() => clearInterval(outputTimer));
 
 async function loadSubagents() {
   const id = sessionId.value;

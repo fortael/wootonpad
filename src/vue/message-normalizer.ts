@@ -425,7 +425,35 @@ function normalizeStreamEvent(event: unknown): ViewItem[] {
  */
 const SYNTHETIC_MODEL = '<synthetic>';
 
+/** Ends the user brought about, or that are no failure: nothing to explain. */
+const QUIET_ENDS = new Set(['aborted_streaming', 'aborted_tools', 'background_requested']);
+
+const FAILED_TURNS: Record<string, string> = {
+  error_max_turns: 'the limit on steps in one turn was reached',
+  error_max_budget_usd: 'the spending limit was reached',
+  error_max_structured_output_retries: 'the answer never matched the format asked for',
+};
+
+/**
+ * Why a turn ended without finishing, or nothing. A failure the CLI has put in
+ * words as an answer comes as a `success`, so it is not said twice here.
+ */
+function failedTurn(message: Extract<SDKMessage, { type: 'result' }>): ViewItem[] {
+  if (message.subtype === 'success' || QUIET_ENDS.has(message.terminal_reason || '')) return [];
+  // `[ede_diagnostic] …` is the CLI's note to its own developers.
+  const told = (message.errors || []).filter(e => typeof e === 'string' && e.trim() && !e.startsWith('[ede_diagnostic]'));
+  // An older CLI gives a stopped turn no reason, and the note alone.
+  if (!told.length && !message.terminal_reason && message.errors?.length) return [];
+  const why = FAILED_TURNS[message.subtype] || told.join('; ') || (message.terminal_reason || '').replace(/_/g, ' ');
+  return notice('error', `The turn ended early${why ? `: ${why}` : ''}`);
+}
+
 export function normalize(message: SDKMessage): ViewItem[] {
+  // A sub-agent's own conversation, its instructions included: they would read
+  // as the user's. It is drawn under its call (paintTasks) and in Background
+  // tasks, and the transcript on disk keeps it apart too.
+  if ('parent_tool_use_id' in message && message.parent_tool_use_id) return silent('subagent');
+
   switch (message.type) {
     case 'assistant': {
       const items = normalizeBlocks(message.message?.content, 'assistant');
@@ -458,7 +486,7 @@ export function normalize(message: SDKMessage): ViewItem[] {
         text: 'result' in message && typeof (message as { result?: unknown }).result === 'string'
           ? (message as { result: string }).result
           : '',
-      }];
+      }, ...failedTurn(message)];
 
     case 'rate_limit_event':
       return silent('rate_limit_event');
