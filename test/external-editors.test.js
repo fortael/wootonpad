@@ -50,7 +50,8 @@ test('the IDE script never holds a path as text', () => {
 test('commands per editor', () => {
   const of = (kind, target) => e.openCommands({ kind, bin: 'ed', app: '/A.app' }, '/p', target);
   const file = { file: '/p/a', oldCopy: '/old/a', line: 4 };
-  assert.deepEqual(of('zed', file), [['ed', ['/p', '/p/a:4']]]);
+  assert.deepEqual(of('zed', file), [['ed', ['--diff', '/old/a', '/p/a:4', '/p']]]);
+  assert.deepEqual(of('zed'), [['ed', ['/p']]]);
   assert.deepEqual(of('vscode', file), [['ed', ['/p']], ['ed', ['-r', '--diff', '/old/a', '/p/a']]]);
   assert.deepEqual(of('vscode'), [['ed', ['/p']]]);
   assert.deepEqual(of('folder', file), [['open', ['-a', '/A.app', '/p/a']]]);
@@ -117,7 +118,9 @@ test('launcher: changed, new, deleted and outside files', async (t) => {
 
   ran = [];
   await launcher.open({ kind: 'zed', bin: 'zed', label: 'Zed' }, root, 'a.txt');
-  assert.deepEqual(ran, [[root, `${path.join(root, 'a.txt')}:2`]]);
+  const [flag, old, changed, project] = ran[0];
+  assert.deepEqual([ran.length, project, flag, changed], [1, root, '--diff', `${path.join(root, 'a.txt')}:2`]);
+  assert.equal(fs.readFileSync(old, 'utf8'), 'one\ntwo\n');
 
   ran = [];
   assert.equal((await launcher.open(vscode, root, '../x')).ok, false);

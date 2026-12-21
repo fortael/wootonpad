@@ -21,6 +21,7 @@ const { randomUUID } = require('crypto');
 const { HOOK_EVENTS } = require('./hook-settings');
 const { stripInheritedClaudeEnv } = require('./claude-env');
 const { foldTask } = require('./session-tasks');
+const { subagentMcpContext } = require('./subagent-mcp');
 
 // The SDK ships as ESM and main.js is CommonJS, so the import is dynamic and
 // deferred: a user who never opens an SDK session never pays for loading it.
@@ -389,6 +390,18 @@ async function startSdkSession(sessionId, opts) {
             try { context = opts.promptContext(entry.realSessionId); }
             catch (err) { log.error(`[sdk] prompt context: ${err.message}`); }
             if (context) return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: context } };
+          }
+          if (event === 'SubagentStart' && entry.query?.mcpServerStatus) {
+            let context = '';
+            try {
+              context = await subagentMcpContext({
+                agentType: input.agent_type,
+                startedAt: entry.startedAt,
+                status: () => entry.query.mcpServerStatus(),
+                stopped: () => entry.exited,
+              });
+            } catch (err) { log.error(`[sdk] sub-agent MCP servers: ${err.message}`); }
+            if (context) return { hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: context } };
           }
           return {};   // no decision — observe only
         }],

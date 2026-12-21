@@ -62,7 +62,9 @@
 
     <template v-if="store.chatSession">
       <SessionPanelRail scope="chat" :session="store.chatSession" />
-      <SessionSidePanelApp v-if="panelOpen" scope="chat" :session="store.chatSession" />
+      <Transition name="sbx-sidepanel">
+        <SessionSidePanelApp v-if="panelOpen" scope="chat" :session="store.chatSession" />
+      </Transition>
       <!-- A new conversation: what Buddy can be asked, instead of an empty
            page. Gone as soon as the conversation starts. -->
       <div v-if="fresh" class="sbx-buddyhello">

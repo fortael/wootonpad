@@ -28,7 +28,7 @@
               :href="link.url"
               :data-tooltip="link.url"
               @click.prevent="openLink(link.url)"
-            ><SbIcon v-if="link.kind === 'request'" name="git-pull-request" :size="11" />{{ link.label }}</a>
+            ><SbIcon v-if="link.kind === 'request'" name="git-pull-request" :size="11" /><SbIcon v-else-if="link.kind === 'task'" name="ticket" :size="11" />{{ link.label }}</a>
           </span>
         </span>
         <span v-else class="sbx-sesshead__sub">
@@ -38,7 +38,7 @@
 
         <div class="sbx-sesshead__titlerow">
           <!-- Still being named. The same wait the sidebar row shows, in the
-               same place the name will land — see titlePending. -->
+               same place the name will land — see awaitingTitle. -->
           <span
             v-if="pending"
             class="sbx-sesshead__title sbx-sesshead__title--wait session-title-wait"
@@ -119,7 +119,7 @@ import TaskText from './TaskText.vue';
 import TreeGlyph from './TreeGlyph.vue';
 import { workOf, taskKeys, requestKeys, refUrl } from '../../../work-links.js';
 import { treeName, treeBranch } from '../worktrees.js';
-import { sessionTitle, sessionSubtitle, sessionFirstPrompt, titlePending } from '../session-title.js';
+import { sessionTitle, sessionSubtitle, sessionFirstPrompt, awaitingTitle } from '../session-title.js';
 import { tick, fastTick } from '../time-tick.js';
 
 const session = computed(() => store.headerSession);
@@ -183,9 +183,9 @@ const sessionName = computed(() => (session.value ? sessionTitle(session.value) 
 // Subscribed to the fast clock only while actually waiting — see SessionItem
 // for why round that way, and time-tick.js for what the two clocks are.
 const pending = computed(() => {
-  if (!titlePending(session.value, isBusy.value)) { tick.value; return false; }
+  if (!awaitingTitle(session.value, isBusy.value)) { tick.value; return false; }
   fastTick.value;
-  return titlePending(session.value, isBusy.value);
+  return awaitingTitle(session.value, isBusy.value);
 });
 const subtitle = computed(() => (pending.value
   ? sessionFirstPrompt(session.value)

@@ -586,7 +586,6 @@
 
 /* Your side of the conversation, in the chat's colours rather than indigo. */
 .sbx-chatview .sbx-sdk__body .jsonl-user {
-  border-color: color-mix(in srgb, var(--chat-accent) 38%, transparent);
   background:
     linear-gradient(135deg,
       color-mix(in srgb, var(--chat-accent) 18%, var(--surface-card)),

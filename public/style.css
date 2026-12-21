@@ -648,7 +648,15 @@ body { display: flex; flex-direction: column; }
   flex-shrink: 0;
   position: relative;
   z-index: 10;
-  transition: background var(--duration-base) var(--ease-standard);
+  transition:
+    background var(--duration-base) var(--ease-standard),
+    width var(--duration-slow) var(--ease-standard);
+}
+
+/* Goes with the sidebar, at its pace — css/shell.css. */
+#sidebar-resize-handle.is-folded {
+  width: 0;
+  pointer-events: none;
 }
 
 #sidebar-resize-handle:hover,
@@ -1246,10 +1254,55 @@ body { display: flex; flex-direction: column; }
 
 /* Worktree nested groups */
 .worktree-group {
+  /* Where the indent line turns to the tree: the middle of its name's line. */
+  --turn: calc(var(--space-1) + var(--hit-xs) / 2);
+  --rise: var(--space-4);
+  --bend: 6px;
+  --indent-line: color-mix(in srgb, var(--text-tertiary) 19%, transparent);
+  --indent-turn: var(--indent-line);
+  --fade-from: 35%;
+  position: relative;
   margin: var(--space-4) 0 0 var(--space-3);
 }
+.worktree-group:has(> .worktree-header .sbx-treename__label) { --turn: calc(var(--space-1) + var(--text-xs) * 0.65); }
 
-.worktree-group:first-child { margin-top: var(--space-1); }
+/* On a light ground so short a line is lost once it fades. */
+[data-theme='light'] .worktree-group {
+  --indent-turn: color-mix(in srgb, var(--text-tertiary) 38%, transparent);
+  --fade-from: 60%;
+}
+
+.worktree-group:first-child { --rise: 9px; margin-top: var(--space-1); }
+
+/* The line from the project's avatar down its trees. Each tree draws its own
+   turn, which fades out before the icon, and the stretch on to the next one —
+   so it ends at the last tree. */
+.worktree-group::after,
+.worktree-group:has(+ .worktree-group)::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  box-sizing: border-box;
+  border-left: 1px solid var(--indent-line);
+  pointer-events: none;
+}
+.worktree-group::after {
+  top: calc(-1 * var(--rise));
+  width: 13px;
+  height: calc(var(--rise) + var(--turn));
+  border-bottom: 1px solid var(--indent-turn);
+  border-bottom-left-radius: var(--bend);
+  mask-image: linear-gradient(90deg, #000 var(--fade-from), transparent);
+}
+/* The first one comes out of nothing under the avatar. */
+.worktree-group:first-child::after {
+  mask-image: linear-gradient(90deg, #000 var(--fade-from), transparent), linear-gradient(transparent, #000 12px);
+  mask-composite: intersect;
+}
+.worktree-group:has(+ .worktree-group)::before {
+  top: calc(var(--turn) - var(--bend));
+  bottom: 0;
+}
 
 .worktree-header {
   /* As tall as its buttons from the start: they show on hover, and the row must
@@ -1275,7 +1328,7 @@ body { display: flex; flex-direction: column; }
 
 /* Beside the name, not halfway down to the label. */
 .worktree-header:has(.sbx-treename__label) { align-items: flex-start; }
-.worktree-header:has(.sbx-treename__label) .worktree-branch-icon { margin-top: 3px; }
+.worktree-header:has(.sbx-treename__label) .worktree-branch-icon { margin-top: 1px; }
 
 .worktree-branch-icon {
   display: flex;

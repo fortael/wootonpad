@@ -22,6 +22,7 @@
 
   <div class="sbx-shell__body">
   <!-- ── COLLAPSED RAIL ─────────────────────────────────────────── -->
+  <Transition name="sbx-rail">
   <CollapsedRailApp
     v-if="store.sidebarCollapsed"
     :tabs="TABS"
@@ -32,8 +33,15 @@
     @open-account="onRailAccount"
     @expand="store.sidebarCollapsed = false"
   />
+  </Transition>
 
   <!-- ── SIDEBAR ────────────────────────────────────────────────── -->
+  <Transition
+    name="sbx-sidebar"
+    @before-leave="el => el.style.setProperty('--sidebar-w', el.offsetWidth + 'px')"
+    @after-leave="refitTerminals"
+    @after-enter="refitTerminals"
+  >
   <div id="sidebar" v-show="!store.sidebarCollapsed">
     <CommandBar
       :model-value="store.searchQuery"
@@ -118,9 +126,10 @@
       <ChatSidebarApp />
     </div>
   </div>
+  </Transition>
 
   <!-- ── RESIZE HANDLE ──────────────────────────────────────────── -->
-  <div id="sidebar-resize-handle" v-show="!store.sidebarCollapsed"></div>
+  <div id="sidebar-resize-handle" :class="{ 'is-folded': store.sidebarCollapsed }"></div>
 
   <!-- ── MAIN AREA ──────────────────────────────────────────────── -->
   <div
@@ -196,7 +205,9 @@
         <SessionHeaderApp />
       </div>
       <SessionPanelRail v-if="store.headerSession" />
-      <SessionSidePanelApp v-if="sidePanelVisible" />
+      <Transition name="sbx-sidepanel">
+        <SessionSidePanelApp v-if="sidePanelVisible" />
+      </Transition>
       <!-- Covers the terminal area for a session that has no terminal. Sits
            inside #terminal-area so the rail, the side panel and their gutters
            are laid out identically for both transports. -->
@@ -811,9 +822,10 @@ const sdkSessionVisible = computed(() =>
   && store.sdkSessionIds.has(store.headerSession.sessionId)
 );
 
-watch(sidePanelVisible, () => {
+function refitTerminals() {
   requestAnimationFrame(() => window._refitOpenTerminals?.());
-});
+}
+watch(sidePanelVisible, refitTerminals);
 
 // ── Sidebar action callbacks ──────────────────────────────────────
 function onGlobalSettings() { window.__sb?.openGlobalSettings?.(); }

@@ -1,5 +1,13 @@
 <template>
-  <aside class="sbx-sidepanel">
+  <!-- A diff takes the whole session area: two columns of code do not fit in
+       a panel. The conversation stays where it is underneath. -->
+  <aside
+    ref="panelRef"
+    class="sbx-sidepanel"
+    :class="{ 'is-full': activeDiff }"
+    tabindex="-1"
+    @keydown.esc="onEscape"
+  >
     <!-- Drag to resize. Every width change has to refit the session terminal:
          xterm owns its cols/rows and hands them to the PTY, so a narrower
          terminal that was not refitted makes the CLI wrap at the old width. -->
@@ -52,8 +60,7 @@
         </button>
       </header>
 
-      <!-- The diff takes the header over rather than stacking a second bar:
-           at this width every row of chrome is a row the diff does not get. -->
+      <!-- The diff takes the header over rather than stacking a second bar. -->
       <header v-else-if="activeDiff" class="sbx-sidepanel__head">
         <button
           type="button"
@@ -66,7 +73,22 @@
           Back
         </button>
         <span class="sbx-sidepanel__difffile" :title="activeDiff.filePath">{{ baseOf(activeDiff.filePath) }}</span>
+        <span class="sbx-sidepanel__diffpath">{{ activeDiff.filePath }}</span>
         <span class="sbx-sidepanel__spacer"></span>
+        <span v-if="gitMsg" class="pv-git-msg" :class="{ error: gitMsgError }">{{ gitMsg }}</span>
+        <div class="pv-diff-modes" role="group" aria-label="Diff view">
+          <button
+            v-for="m in DIFF_MODES"
+            :key="m.id"
+            type="button"
+            class="pv-diff-mode"
+            :class="{ 'is-active': diffMode === m.id }"
+            :aria-pressed="diffMode === m.id"
+            :title="m.title"
+            @click="setDiffMode(m.id)"
+          >{{ m.label }}</button>
+        </div>
+        <EditorPicker :external="external" :file="activeDiff.filePath" @error="showGitMsg($event, true)" />
         <span class="sbx-sidepanel__diffcount">{{ diffIndex + 1 }}/{{ changedFiles.length }}</span>
         <button
           type="button" class="sbx-sidepanel__iconbtn" data-tooltip="Previous file"
@@ -132,7 +154,7 @@
             :class="{ 'is-busy': loading }"
             data-tooltip="Refresh"
             aria-label="Refresh"
-            @click="load()"
+            @click="load(); workLinksRef?.refresh(true)"
           >
             <SbIcon name="refresh-cw" :size="12" />
           </button>
@@ -190,7 +212,7 @@
 
       <!-- ── Diff overlay ────────────────────────────────────────────── -->
       <div v-else-if="activeDiff" class="sbx-sidepanel__pane sbx-sidepanel__pane--diff">
-        <div ref="diffHostRef" class="sbx-sidepanel__diffhost"></div>
+        <div ref="diffHostRef" class="sbx-sidepanel__diffhost pv-diff-container"></div>
       </div>
 
       <!-- ── Note / plan editor ──────────────────────────────────────
@@ -505,7 +527,7 @@
            there. -->
       <template v-else-if="tab === 'tree'">
         <div class="sbx-sidepanel__pane">
-          <WorkLinks :project-path="projectPath" />
+          <WorkLinks ref="workLinksRef" :project-path="projectPath" />
 
           <!-- What Claude is told about the project before anything is asked. -->
           <template v-if="instructions.length">
@@ -766,6 +788,7 @@ import ChangeTree from './ChangeTree.vue';
 import { withoutNoise, countNoise } from '../git-noise.js';
 import { useExternalEditor } from '../external-editor.js';
 import EditorPicker from './EditorPicker.vue';
+import { DIFF_MODES, diffMode, setDiffMode, createDiffView } from '../diff-mode.js';
 import { tabsFor, panelTab, setSidePanelTab } from '../side-panel-tabs.js';
 import ProjectAvatar from './ProjectAvatar.vue';
 import DueChip from './DueChip.vue';
@@ -1125,11 +1148,12 @@ const diffIndex = computed(() =>
   changedFiles.value.findIndex(f => f.file === activeDiff.value?.filePath)
 );
 
-async function openDiff(filePath) {
+/** The chosen editor, or the diff here. `here`: stepping stays in the open diff. */
+async function openDiff(filePath, here = false) {
   if (loadingFile.value) return;
   loadingFile.value = filePath;
   try {
-    if (external.editor) {
+    if (external.editor && !here) {
       const error = await external.open(filePath);
       if (error) showGitMsg(error, true);
       return;
@@ -1143,6 +1167,17 @@ async function openDiff(filePath) {
 }
 
 function closeDiff() { activeDiff.value = null; }
+
+const panelRef = ref(null);
+// It covers the composer, so the keys must not go on landing there.
+watch(() => !!activeDiff.value, (open) => {
+  if (open) nextTick(() => panelRef.value?.focus({ preventScroll: true }));
+});
+function onEscape(event) {
+  if (!activeDiff.value) return;
+  event.stopPropagation();
+  closeDiff();
+}
 
 // A file picked on a "changed files" card — see reviewInSidePanel. What is
 // already committed, or outside this working tree, has no diff here: the file
@@ -1257,15 +1292,12 @@ watch(activeDiff, (diff) => { if (diff) store.sidePanelFile = null; });
 
 function stepDiff(delta) {
   const next = changedFiles.value[diffIndex.value + delta];
-  if (next) openDiff(next.file);
+  if (next) openDiff(next.file, true);
 }
 
-// Unified, not side-by-side. The Projects tab has the full width for two
-// columns; this panel is 380px by default, where a split merge view truncates
-// both halves and shows neither. Same CodeMirror bundle either way. It measures
-// on open, so it is built after the host is in the DOM and torn down whenever
-// the overlay changes.
-watch(activeDiff, async (diff) => {
+// CodeMirror measures on open, so it is built after the host is in the DOM and
+// torn down whenever the overlay or its mode changes.
+watch([activeDiff, diffMode], async ([diff]) => {
   if (diffView) {
     try { typeof diffView.destroy === 'function' ? diffView.destroy() : diffView.a?.destroy(); } catch {}
     diffView = null;
@@ -1275,7 +1307,7 @@ watch(activeDiff, async (diff) => {
   const el = diffHostRef.value;
   if (!el) return;
   el.innerHTML = '';
-  diffView = window.createReadOnlyUnifiedMergeViewer?.(el, diff.oldContent, diff.newContent, diff.filePath);
+  diffView = createDiffView(el, diff);
 });
 
 // A file that stopped being dirty — committed, or reverted — has no diff left
@@ -1526,6 +1558,8 @@ async function openDoc(kind, doc, read) {
 function editNote(note) {
   return openDoc('note', note, () => window.api.readNote(note.filename));
 }
+
+const workLinksRef = ref(null);
 
 /** The project's CLAUDE.md files — project-instructions.js. */
 const instructions = ref([]);

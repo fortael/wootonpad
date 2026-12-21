@@ -104,7 +104,7 @@ import { focusLevel } from '../board-focus.js';
 import { contextPercent, formatContextLabel, contextTokensFor } from '../context-window.js';
 import { freshnessOpacity } from '../freshness.js';
 import { sessionChurn } from '../session-churn.js';
-import { sessionTitle, sessionSubtitle, sessionFirstPrompt, titlePending } from '../session-title.js';
+import { sessionTitle, sessionSubtitle, sessionFirstPrompt, awaitingTitle } from '../session-title.js';
 import { tick, fastTick } from '../time-tick.js';
 import { unreadFor, formatUnread, unreadStillComing } from '../unread.js';
 
@@ -136,9 +136,9 @@ const time = computed(() => {
 const title = computed(() => sessionTitle(props.session, id.value));
 // Subscribed to the fast clock only while actually waiting — see SessionItem.
 const pending = computed(() => {
-  if (!titlePending(props.session, isBusy.value)) { tick.value; return false; }
+  if (!awaitingTitle(props.session, isBusy.value)) { tick.value; return false; }
   fastTick.value;
-  return titlePending(props.session, isBusy.value);
+  return awaitingTitle(props.session, isBusy.value);
 });
 const subtitle = computed(() => (pending.value
   ? sessionFirstPrompt(props.session)

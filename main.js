@@ -40,6 +40,8 @@ const sdkSession = require('./sdk-session');
 const { fetchAndTransformUsage, fetchUsage, getOAuthToken, probeUsage, fetchModels } = require('./claude-auth');
 const modelCatalog = require('./model-catalog');
 const mcpInventory = require('./mcp-inventory');
+const connectorDirectory = require('./connector-directory');
+const mcpLogin = require('./mcp-login');
 const gitPushLinks = require('./git-push-links');
 const gitStaging = require('./git-staging');
 const { probeMcpServer } = require('./mcp-probe');
@@ -56,6 +58,7 @@ const { createEditorLauncher } = require('./editor-launcher');
 const sessionHandover = require('./session-handover');
 const { createWorktrees } = require('./worktrees');
 const workLinks = require('./work-links');
+const linkStatus = require('./link-status');
 const { turnMark } = require('./turn-changes');
 const { createProjectInstructions } = require('./project-instructions');
 const { createDesktopArchive, desktopSessionsDir } = require('./desktop-archive');
@@ -682,6 +685,7 @@ function onSessionHook(payload) {
   if (payload.hook_event_name === 'SessionStart' || payload.hook_event_name === 'PostCompact') toldWork.delete(payload.session_id);
   sessionStatus.apply(payload);
   try { keepOpenedRequests(payload); } catch (err) { log.warn(`[work-links] ${err.message}`); }
+  try { if (payload.hook_event_name === 'PostToolUse') keepLinkStatuses(linkStatus.statusesIn(payload)); } catch (err) { log.warn(`[link-status] ${err.message}`); }
 }
 
 function hookServer() {
@@ -1396,6 +1400,44 @@ function keepOpenedRequests(payload) {
     if (!res.ok) log.warn(`[work-links] could not keep ${url}: ${res.error}`);
   }
 }
+
+// --- How the work behind the links stands: link-status.js ---
+const LINK_STATUSES = 'linkStatuses';
+/** A request is not asked about more often than this, unless told to. */
+const LINK_STATUS_TTL_MS = 60 * 1000;
+
+function keepLinkStatuses(learnt) {
+  const kept = getSetting(LINK_STATUSES) || {};
+  const next = linkStatus.mergeStatuses(kept, learnt, Date.now());
+  if (next === kept) return;
+  setSetting(LINK_STATUSES, next);
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('link-statuses-changed', next);
+}
+
+ipcMain.handle('get-link-statuses', () => getSetting(LINK_STATUSES) || {});
+
+/**
+ * Ask GitLab about the requests of the tree `folder` is in. `problem` is why a
+ * status could not be had, for the pane to say.
+ */
+ipcMain.handle('refresh-link-statuses', async (_event, folder, { force = false } = {}) => {
+  const tree = worktrees.treeAround(canonicalProjectPath(String(folder || '').trim()));
+  if (!tree) return { problem: '' };
+  const places = workPlaces();
+  const where = { gitlab: places.gitlab, remotes: tree.remotes };
+  const urls = workLinks.workOf(tree, places).links
+    .filter(l => l.kind === 'request' && linkStatus.gitlabApiUrl(l.url, where)).map(l => l.url);
+  if (!urls.length) return { problem: '' };
+  const token = (getSetting('global') || {}).gitlabToken;
+  if (!token) return { problem: 'Add a GitLab token in Settings → Integrations to see how merge requests stand' };
+  const kept = getSetting(LINK_STATUSES) || {};
+  const due = urls.filter(url => force || !(Date.now() - (kept[linkStatus.statusId(url)]?.at || 0) < LINK_STATUS_TTL_MS));
+  const answers = await Promise.allSettled(due.map(url => linkStatus.readGitlab(url, where, { token, fetch })));
+  keepLinkStatuses({ found: answers.map(a => a.value).filter(Boolean) });
+  const failed = answers.find(a => a.status === 'rejected')?.reason;
+  if (failed) log.warn(`[link-status] ${failed.message}`);
+  return { problem: failed ? (/^GitLab /.test(failed.message) ? failed.message : 'Could not reach GitLab') : '' };
+});
 
 ipcMain.handle('set-worktree-alias', (_event, folder, alias) => setWorktreeAlias(folder, alias));
 ipcMain.handle('set-worktree-glyph', (_event, folder, glyph) => {
@@ -5061,17 +5103,130 @@ ipcMain.handle('reconnect-account-mcp', async (_event, accountId, name) => {
   return { sessions: ids.length, connected: results.filter(r => r.ok).length, error: results.find(r => !r.ok)?.error || '' };
 });
 
-ipcMain.handle('add-account-mcp', (_event, accountId, definition) => {
+ipcMain.handle('add-account-mcp', async (_event, accountId, definition) => {
   const account = findAccount(accountId);
   if (!account) return { ok: false, error: 'unknown account' };
   try {
-    const added = mcpInventory.addMcpServer({ configDir: account.configDir, definition });
-    log.info('[mcp] added server', added.name, 'to', added.path);
-    return { ok: true, ...added };
+    return await runAccountClaude(account, mcpInventory.addServerArgv(definition));
   } catch (err) {
     return { ok: false, error: err.message };
   }
 });
+
+// A server left in settings.json, where the CLI never looks, to where it does.
+ipcMain.handle('move-account-mcp', async (_event, accountId, name) => {
+  const account = findAccount(accountId);
+  if (!account) return { ok: false, error: 'unknown account' };
+  const id = JSON.stringify(['settings', '', String(name)]);
+  const config = mcpInventory.resolveServerConfig({ ...accountInventoryArgs(account), id });
+  if (!config) return { ok: false, error: 'It is no longer in settings.json.' };
+  try {
+    const type = config.type || (config.url ? 'http' : 'stdio');
+    const added = await runAccountClaude(account, mcpInventory.addServerArgv({ ...config, type, name }));
+    if (!added.ok) return added;
+    mcpInventory.removeMcpServer({ configDir: account.configDir, name });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+// --- Connectors: the claude.ai directory, and signing in to a server ---
+ipcMain.handle('connector-directory', async (_event, query) => {
+  try {
+    const entries = await connectorDirectory.loadDirectory();
+    return { ok: true, ...connectorDirectory.searchConnectors(entries, query) };
+  } catch (err) {
+    return { ok: false, error: err.message || 'The connector directory could not be reached.' };
+  }
+});
+
+const mcpLogins = new Map();   // accountId → { pty, name }
+const MCP_LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
+
+// One sign-in at a time per account: several services want one fixed port for
+// the browser to come back to.
+function startMcpLogin(account, name, { removeOnFailure = false } = {}) {
+  if (mcpLogins.has(account.id)) return { ok: false, error: 'Another sign-in is still waiting in the browser.' };
+  const send = (event) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('account-mcp-login-event', account.id, name, event);
+  };
+  const [file, args, options] = accountClaudeCommand(account, ['mcp', 'login', name]);
+  let child;
+  try {
+    // Wide, so the link is not broken over lines.
+    child = pty.spawn(file, args, { cwd: os.homedir(), env: process.env, ...options, name: 'xterm-256color', cols: 4000, rows: 50 });
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+  const entry = { pty: child, name };
+  mcpLogins.set(account.id, entry);
+  const timer = setTimeout(() => { entry.timedOut = true; try { child.kill(); } catch {} }, MCP_LOGIN_TIMEOUT_MS);
+
+  let output = '';
+  let link = null;
+  child.onData((data) => {
+    output += data;
+    if (link) return;
+    link = mcpLogin.loginLink(output);
+    if (link) send({ state: 'waiting', url: link });
+  });
+  child.onExit(async ({ exitCode }) => {
+    clearTimeout(timer);
+    const failure = exitCode === 0 && !entry.cancelled ? null : mcpLogin.loginFailure(output, exitCode);
+    const done = !failure || (failure.notNeeded && !entry.cancelled);
+    // A connector that was never signed in to would only fail in every session.
+    if (!done && removeOnFailure && !entry.quitting) await runAccountClaude(account, mcpInventory.removeServerArgv(name));
+    mcpLogins.delete(account.id);
+    if (done) return send({ state: 'done' });
+    if (entry.cancelled) return send({ state: 'cancelled' });
+    if (entry.timedOut) return send({ state: 'failed', error: 'Nobody finished signing in within ten minutes.' });
+    send({ state: 'failed', error: failure.error, onClaude: failure.onClaude });
+  });
+  log.info(`[mcp] ${account.id} signing in to ${name}`);
+  return { ok: true };
+}
+
+ipcMain.handle('connector-connect', async (_event, accountId, connectorId, url) => {
+  const account = findAccount(accountId);
+  if (!account) return { ok: false, error: 'unknown account' };
+  if (mcpLogins.has(account.id)) return { ok: false, error: 'Another sign-in is still waiting in the browser.' };
+  try {
+    const entry = (await connectorDirectory.loadDirectory()).find(e => e.id === connectorId);
+    if (!entry) return { ok: false, error: 'It is no longer in the directory.' };
+    const definition = connectorDirectory.connectorDefinition(entry, url);
+    const added = await runAccountClaude(account, mcpInventory.addServerArgv(definition));
+    if (!added.ok) return added;
+    if (!entry.needsSignIn) return { ok: true, name: definition.name, signingIn: false };
+    const started = startMcpLogin(account, definition.name, { removeOnFailure: true });
+    if (!started.ok) await runAccountClaude(account, mcpInventory.removeServerArgv(definition.name));
+    return { ...started, name: definition.name, signingIn: started.ok };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle('account-mcp-login', (_event, accountId, name) => {
+  const account = findAccount(accountId);
+  if (!account) return { ok: false, error: 'unknown account' };
+  // Only a name this account really has reaches the command line.
+  const known = mcpInventory.readMcpInventory(accountInventoryArgs(account)).servers;
+  if (!known.some(s => s.name === name && s.scope === 'user' && s.url)) return { ok: false, error: 'unknown server' };
+  return startMcpLogin(account, name);
+});
+
+ipcMain.handle('account-mcp-login-cancel', (_event, accountId) => {
+  const entry = mcpLogins.get(accountId);
+  if (entry) { entry.cancelled = true; try { entry.pty.kill(); } catch {} }
+  return { ok: true };
+});
+
+function cancelMcpLogins() {
+  for (const entry of mcpLogins.values()) {
+    entry.cancelled = entry.quitting = true;
+    try { entry.pty.kill(); } catch {}
+  }
+}
 
 // Buddy's own server, as an ordinary one of this account's. Through the CLI
 // rather than by hand: user-wide servers live in `.claude.json`, which every
@@ -5090,10 +5245,11 @@ ipcMain.handle('account-buddy-mcp', async (_event, accountId, add) => {
   return runAccountClaude(account, buddyMcp.addArgv());
 });
 
-ipcMain.handle('remove-account-mcp', (_event, accountId, name) => {
+ipcMain.handle('remove-account-mcp', async (_event, accountId, name, scope) => {
   const account = findAccount(accountId);
   if (!account) return { ok: false, error: 'unknown account' };
   try {
+    if (scope === 'user') return await runAccountClaude(account, mcpInventory.removeServerArgv(name));
     const removed = mcpInventory.removeMcpServer({ configDir: account.configDir, name });
     log.info('[mcp] removed server', removed.name, 'from', removed.path);
     return { ok: true, ...removed };
@@ -6738,6 +6894,7 @@ app.on('before-quit', () => {
 // Close SQLite after all windows are closed to avoid "connection is not open" errors
 app.on('will-quit', () => {
   cancelAccountLogins();
+  cancelMcpLogins();
   usageStats.stop();
   closeDb();
 });

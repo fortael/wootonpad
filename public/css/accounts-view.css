@@ -481,6 +481,23 @@
 .acct-input:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
 
 .acct-input--select { flex: 0 0 auto; }
+.acct-input--line { flex: 0 0 auto; }
+
+/* ── Connector directory ──────────────────────────────────────────── */
+.acct-connectors { max-height: 460px; overflow-y: auto; }
+.acct-connectors .acct-mcp { flex-shrink: 0; }
+.acct-connectors__mark {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
 
 .acct-input--area {
   font-family: var(--font-code);

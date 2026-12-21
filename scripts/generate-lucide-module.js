@@ -44,8 +44,8 @@ const ICONS = [
   // SDK chat — files put back to how they were at a message
   'rotate-ccw',
   // What a working tree can be marked with
-  // Saved links of a tree
-  'link',
+  // Saved links of a tree, and how they stand
+  'link', 'ticket', 'git-merge', 'git-pull-request-closed', 'git-pull-request-draft',
   ...TREE_ICONS,
 ];
 

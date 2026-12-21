@@ -179,6 +179,39 @@
   padding: 10px 0;
 }
 
+/* Folding: the sidebar slides out past the window's left edge while the rail
+   slides in from it, one fading into the other, and the work area follows.
+   Margins, so neither is squeezed on the way. `--sidebar-w` is the width it had
+   when it was folded, set in App.vue: the sidebar can be dragged to any. */
+.sbx-sidebar-enter-active,
+.sbx-sidebar-leave-active,
+.sbx-rail-enter-active,
+.sbx-rail-leave-active {
+  transition:
+    margin-left var(--duration-slow) var(--ease-standard),
+    opacity var(--duration-slow) var(--ease-standard);
+}
+.sbx-sidebar-leave-active,
+.sbx-rail-leave-active { pointer-events: none; }
+.sbx-sidebar-enter-from,
+.sbx-sidebar-leave-to {
+  margin-left: calc(-1 * var(--sidebar-w, 340px));
+  opacity: 0;
+}
+.sbx-rail-enter-from,
+.sbx-rail-leave-to {
+  margin-left: calc(-1 * var(--rail-width));
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sbx-sidebar-enter-active,
+  .sbx-sidebar-leave-active,
+  .sbx-rail-enter-active,
+  .sbx-rail-leave-active,
+  #sidebar-resize-handle { transition: none; }
+}
+
 .sbx-rail__divider {
   width: 22px;
   height: 1px;

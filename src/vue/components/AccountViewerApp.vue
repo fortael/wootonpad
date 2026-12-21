@@ -147,7 +147,7 @@
         <section class="acct-section">
           <h3 class="acct-section__title">
             <SbIcon name="plug" :size="14" tone="muted" />
-            MCP servers
+            Connectors and MCP servers
             <span v-if="allServers.length" class="acct-chip">{{ allServers.length }}</span>
             <span class="acct-viewer__spacer"></span>
             <button
@@ -164,18 +164,48 @@
                 : 'Give every session of this account Buddy\'s tools: find sessions, read them, start new ones'"
               @click="toggleBuddy"
             >{{ buddyBusy ? 'Working…' : buddyServer ? 'Remove Buddy MCP' : 'Add Buddy MCP' }}</button>
-            <button class="acct-btn" @click="addOpen = !addOpen">
+            <button class="acct-btn" @click="addOpen = !addOpen; connectorsOpen = false">
               {{ addOpen ? 'Cancel' : 'Add MCP' }}
             </button>
+            <button class="acct-btn" @click="connectorsOpen = !connectorsOpen; addOpen = false">
+              {{ connectorsOpen ? 'Close' : 'Add connector' }}
+            </button>
           </h3>
+
+          <!-- Signing in to a server: the browser does the work. -->
+          <div v-if="mcpLogin" class="acct-login">
+            <p class="acct-login__lead">
+              <SbIcon name="refresh-cw" :size="14" class="acct-login__spin" />
+              Connecting {{ mcpLogin.label }}: finish signing in in the browser.
+            </p>
+            <div class="acct-form__row">
+              <p class="acct-section__hint acct-form__hint">
+                <template v-if="mcpLogin.url">
+                  Browser did not open?
+                  <a href="#" class="acct-login__link" @click.prevent="openUrl(mcpLogin.url)">Open the sign-in page</a>
+                </template>
+              </p>
+              <button class="acct-btn" @click="cancelMcpLogin">Cancel</button>
+            </div>
+          </div>
+          <div v-if="connectResult" class="acct-mcp__status" :class="'acct-mcp__status--' + (connectResult.ok ? 'ok' : 'bad')">
+            {{ connectResult.message }}
+            <a v-if="connectResult.url" href="#" class="acct-login__link" @click.prevent="openUrl(connectResult.url)">Open claude.ai</a>
+          </div>
+
+          <ConnectorCatalog
+            v-if="connectorsOpen"
+            :key="accountId"
+            :servers="accountServers"
+            :busy="mcpLogin?.name || null"
+            @connect="connectConnector"
+          />
 
           <div v-if="buddyResult" class="acct-mcp__status" :class="'acct-mcp__status--' + (buddyResult.ok ? 'ok' : 'bad')">
             {{ buddyResult.message }}
           </div>
 
-          <!-- Add form. Writes to settings.json — see the hint: it is the one
-               file in the config dir the app owns, and unlike .claude.json no
-               running CLI rewrites it underneath us. -->
+          <!-- Add form. Saved by `claude mcp add-json`, for the whole account. -->
           <div v-if="addOpen" class="acct-form">
             <div class="acct-form__row">
               <input v-model="form.name" class="acct-input" placeholder="Server name (e.g. linear)" />
@@ -207,8 +237,7 @@
 
             <div class="acct-form__row">
               <p class="acct-section__hint acct-form__hint">
-                Saved to <code class="acct-code">settings.json</code> in this account's config
-                directory, so it applies to every project this account opens.
+                Saved for the whole account, so it applies to every project it opens.
               </p>
               <button class="acct-btn" :disabled="saving" @click="saveServer">
                 {{ saving ? 'Saving…' : 'Save server' }}
@@ -218,7 +247,7 @@
           </div>
 
           <p v-if="!allServers.length" class="acct-section__hint">
-            No MCP servers configured for this account. Add one here, or with
+            Nothing connected to this account yet. Add a connector or a server here, or with
             <code class="acct-code">claude mcp add</code>.
           </p>
 
@@ -229,11 +258,24 @@
                 <span v-if="s.scope !== 'connector'" class="acct-chip">{{ s.transport }}</span>
                 <span class="acct-chip">{{ s.scopeLabel }}</span>
                 <span v-if="s.disabled" class="acct-chip acct-chip--warn">disabled</span>
+                <span v-if="s.ignored" class="acct-chip acct-chip--warn">not loaded</span>
                 <span class="acct-viewer__spacer"></span>
                 <span v-if="statuses[s.id]" class="acct-chip" :class="statusChip(statuses[s.id])">
                   {{ MCP_LABELS[statuses[s.id].state] || statuses[s.id].state }}
                 </span>
-                <template v-if="!s.off">
+                <button
+                  v-if="s.ignored && s.writable"
+                  class="acct-btn"
+                  data-tooltip="Save it for the account the way Claude reads it"
+                  @click="moveServer(s)"
+                >Move</button>
+                <template v-if="!s.off && !s.ignored">
+                  <button
+                    v-if="s.scope === 'user' && s.url && statuses[s.id]?.state === 'auth'"
+                    class="acct-btn"
+                    :disabled="!!mcpLogin"
+                    @click="signInToServer(s)"
+                  >Sign in</button>
                   <!-- A connector is reached through claude.ai: there is nothing here to call. -->
                   <button v-if="s.scope !== 'connector'" class="acct-btn" :disabled="!!checking_[s.id]" @click="checkServer(s)">
                     {{ checking_[s.id] ? 'Checking…' : 'Check' }}
@@ -246,6 +288,7 @@
                   >{{ reconnecting[s.id] ? 'Connecting…' : 'Reconnect' }}</button>
                 </template>
                 <SbSwitch
+                  v-if="!s.ignored"
                   :model-value="!s.off"
                   :data-tooltip="s.off ? 'Off for this account' : 'On for this account'"
                   :aria-label="`${s.name} on`"
@@ -254,10 +297,13 @@
                 <button
                   v-if="s.writable"
                   class="acct-icon-btn"
-                  data-tooltip="Remove from settings.json"
+                  data-tooltip="Remove from this account"
                   aria-label="Remove server"
                   @click="removeServer(s)"
                 ><SbIcon name="trash-2" :size="13" tone="muted" /></button>
+              </div>
+              <div v-if="s.ignored" class="acct-mcp__target acct-mcp__target--text">
+                Claude does not load servers from {{ s.scopeLabel }}, so no session has this one.
               </div>
               <div v-if="serverAbout(s)" class="acct-mcp__target acct-mcp__target--text">{{ serverAbout(s) }}</div>
               <div v-if="serverNotes[s.id]" class="acct-mcp__status" :class="`acct-mcp__status--${serverNotes[s.id].tone}`">{{ serverNotes[s.id].text }}</div>
@@ -635,6 +681,7 @@ import SbIcon from './SbIcon.vue';
 import SbSwitch from './SbSwitch.vue';
 import ActivityHeatmap from './ActivityHeatmap.vue';
 import UsageStats from './UsageStats.vue';
+import ConnectorCatalog from './ConnectorCatalog.vue';
 
 // ── State ─────────────────────────────────────────────────────────
 const accountId = ref(null);
@@ -817,7 +864,7 @@ async function checkAll() {
   if (checkingAll.value) return;
   checkingAll.value = true;
   try {
-    for (const s of accountServers.value.filter(a => !a.off && a.scope !== 'connector')) {
+    for (const s of accountServers.value.filter(a => !a.off && !a.ignored && a.scope !== 'connector')) {
       if (accountId.value == null) break;
       await checkServer(s);
     }
@@ -875,7 +922,7 @@ async function saveServer() {
     addOpen.value = false;
     form.value = { name: '', type: 'stdio', command: '', url: '', env: '', headers: '' };
     await loadMcp(accountId.value);
-    const added = allServers.value.find(s => s.name === definition.name && s.scope === 'settings');
+    const added = allServers.value.find(s => s.name === definition.name && s.scope === 'user');
     if (added) checkServer(added);
   } finally {
     saving.value = false;
@@ -883,8 +930,8 @@ async function saveServer() {
 }
 
 async function removeServer(s) {
-  if (!confirm(`Remove MCP server "${s.name}" from settings.json?`)) return;
-  const res = await window.api.removeAccountMcp(accountId.value, s.name);
+  if (!confirm(`Remove "${s.name}" from this account?`)) return;
+  const res = await window.api.removeAccountMcp(accountId.value, s.name, s.scope);
   if (!res?.ok) {
     alert(res?.error || 'Could not remove the server.');
     return;
@@ -893,6 +940,70 @@ async function removeServer(s) {
   statuses.value = rest;
   await loadMcp(accountId.value);
 }
+
+async function moveServer(s) {
+  const res = await window.api.moveAccountMcp(accountId.value, s.name);
+  if (!res?.ok) { note(s, 'bad', res?.error || 'It could not be moved.'); return; }
+  await loadMcp(accountId.value);
+}
+
+// ── Connectors ────────────────────────────────────────────────────
+// Main adds the server and runs `claude mcp login`; how it goes arrives as
+// events. A connector nobody finished signing in to is taken out again there.
+const connectorsOpen = ref(false);
+const connectResult = ref(null);
+const mcpLogin = ref(null);   // { accountId, name, label, url, claudeUrl } while one runs
+
+const connected = label => ({ ok: true, message: `${label} is connected. Sessions started from now on have it.` });
+
+async function connectConnector(c, url) {
+  if (mcpLogin.value) return;
+  const id = accountId.value;
+  connectResult.value = null;
+  mcpLogin.value = { accountId: id, name: c.serverName, label: c.name, url: null, claudeUrl: c.directoryUrl };
+  const res = await window.api.connectConnector(id, c.id, url).catch(err => ({ ok: false, error: err?.message }));
+  if (accountId.value !== id) return;
+  if (res?.ok && res.signingIn) return;
+  mcpLogin.value = null;
+  connectResult.value = res?.ok ? connected(c.name) : { ok: false, message: res?.error || `${c.name} could not be connected.` };
+  await loadMcp(id);
+}
+
+async function signInToServer(s) {
+  const id = accountId.value;
+  connectResult.value = null;
+  mcpLogin.value = { accountId: id, name: s.name, label: s.name, url: null, claudeUrl: null };
+  const res = await window.api.startMcpLogin(id, s.name).catch(err => ({ ok: false, error: err?.message }));
+  if (res?.ok || accountId.value !== id) return;
+  mcpLogin.value = null;
+  connectResult.value = { ok: false, message: res?.error || 'Could not start signing in.' };
+}
+
+function cancelMcpLogin() {
+  if (mcpLogin.value) window.api.cancelMcpLogin(mcpLogin.value.accountId);
+}
+
+const stopMcpLoginEvents = window.api.onMcpLoginEvent?.((id, name, event) => {
+  if (id !== accountId.value) return;
+  const was = mcpLogin.value?.name === name ? mcpLogin.value : { accountId: id, name, label: name, url: null, claudeUrl: null };
+  if (event.state === 'waiting') {
+    mcpLogin.value = { ...was, url: event.url };
+    return;
+  }
+  mcpLogin.value = null;
+  if (event.state === 'done') {
+    connectResult.value = connected(was.label);
+    statuses.value = {};
+  } else if (event.state === 'failed') {
+    connectResult.value = {
+      ok: false,
+      message: `${was.label}: ${event.error}`,
+      url: event.onClaude ? was.claudeUrl || 'https://claude.ai/customize/connectors' : null,
+    };
+  }
+  loadMcp(id);
+});
+onBeforeUnmount(() => stopMcpLoginEvents?.());
 
 // ── Plugin marketplaces ───────────────────────────────────────────
 const catalogOpen = ref(false);
@@ -1296,6 +1407,9 @@ async function load(id) {
     statuses.value = {};
     checking_.value = {};
     addOpen.value = false;
+    connectorsOpen.value = false;
+    connectResult.value = null;
+    mcpLogin.value = null;
     buddyResult.value = null;
     serverNotes.value = {};
     formError.value = '';

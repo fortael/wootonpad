@@ -299,6 +299,11 @@
   font-family: var(--font-ui);
 }
 
+/* The terminal under a chat is an empty black one. It takes its new width at
+   once when the side panel goes, the chat only by the end of the slide, so its
+   edge would flash beside the chat. Hidden, not removed: xterm still measures. */
+#terminal-area:has(> .sbx-sdk) #terminals { visibility: hidden; }
+
 /* A transcript to read, under a bar of its own — TranscriptView.vue. In the flow
    rather than laid over the terminal, and with no composer to leave room for. */
 .sbx-sdk.sbx-sdk--reading {
@@ -369,6 +374,13 @@
 
 /* ─── Chat transcript ───────────────────────────────────────────── */
 
+/* The quiet text of a chat is read, not only noticed: times, notes, counts. The
+   dark theme's two faintest greys are too close to its background for that. */
+html:not([data-theme='light']) .sbx-sdk {
+  --text-tertiary: #858592;
+  --text-disabled: #757582;
+}
+
 /* What the user said, as a bubble on the right. The transcript viewer keeps
    its full-width band — it is a document. A chat is a conversation you scroll
    back through looking for the thing you asked, and a side plus a colour finds
@@ -378,13 +390,15 @@
   max-width: 78%;
   margin: var(--space-4) 0 var(--space-3) auto;
   padding: var(--space-3) var(--space-4);
-  border: 1px solid color-mix(in srgb, var(--accent-wash) 32%, transparent);
-  border-top: 1px solid color-mix(in srgb, var(--accent-wash) 32%, transparent);
+  border: none;
   border-radius: var(--radius-lg);
   /* One squared corner, on the side it is anchored to. */
   border-bottom-right-radius: var(--radius-xs);
   background: color-mix(in srgb, var(--accent-wash) var(--user-tint, 16%), var(--surface-card));
 }
+
+/* Mixed from the text's own color, so it holds on any accent. */
+.sbx-sdk__body .jsonl-user .jsonl-when { color: color-mix(in srgb, var(--text-primary) 58%, transparent); }
 
 .sbx-sdk__body .jsonl-user .jsonl-text {
   font-weight: var(--weight-regular);

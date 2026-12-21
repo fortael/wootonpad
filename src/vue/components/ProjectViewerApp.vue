@@ -574,6 +574,7 @@ import ChangeTree from './ChangeTree.vue';
 import { withoutNoise, countNoise } from '../git-noise.js';
 import { useExternalEditor } from '../external-editor.js';
 import EditorPicker from './EditorPicker.vue';
+import { DIFF_MODES, diffMode, setDiffMode, createDiffView } from '../diff-mode.js';
 import TreePicker from './TreePicker.vue';
 import { splitTrees, treeName, treeTitle } from '../worktrees.js';
 import ProjectAvatar from './ProjectAvatar.vue';
@@ -1025,17 +1026,6 @@ function startAgentResize(event) {
 }
 
 // ── Diff overlay ──────────────────────────────────────────────────
-const DIFF_MODES = [
-  { id: 'split', label: 'Side by side', title: 'Old version on the left, new on the right' },
-  { id: 'unified', label: 'Line by line', title: 'One column: removed lines above the ones that replaced them' },
-];
-const diffMode = ref(localStorage.getItem('pvDiffMode') === 'unified' ? 'unified' : 'split');
-
-function setDiffMode(mode) {
-  diffMode.value = mode;
-  localStorage.setItem('pvDiffMode', mode);
-}
-
 watch([activeDiff, activeFile, diffMode], async ([diff, file], [, oldFile]) => {
   // The mode is the diff's: a file open for editing is not rebuilt over it.
   if (!diff && file && file === oldFile) return;
@@ -1049,10 +1039,7 @@ watch([activeDiff, activeFile, diffMode], async ([diff, file], [, oldFile]) => {
   if (!el) return;
   el.innerHTML = '';
   if (diff) {
-    const create = diffMode.value === 'unified'
-      ? window.createReadOnlyUnifiedMergeViewer
-      : window.createReadOnlyMergeViewer;
-    editorView = create?.(el, diff.oldContent, diff.newContent, diff.filePath);
+    editorView = createDiffView(el, diff);
   } else if (file) {
     editorView = window.createEditableViewer?.(el, fileContent.value, file);
     if (editorView) {

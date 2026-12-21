@@ -151,3 +151,23 @@ export function titlePending(session, busy, now = Date.now()) {
   const quiet = now - touched;
   return quiet >= 0 && quiet < TITLE_QUIET_MS;
 }
+
+/** Sessions whose first turn ended without a title: they are not getting one. */
+const settled = new Set();
+
+/**
+ * titlePending, asked once per session rather than once per turn.
+ *
+ * A session the CLI never names ("Ping") met every condition above again on
+ * each new turn, so its row swapped to the loading bar and back for a name that
+ * did not change. Once the work has stopped with no title, the wait is over.
+ *
+ * Remembered here, not read from the transcript: a turn is known to be running
+ * before its prompt reaches the cache, so a count of prompts would still blink.
+ */
+export function awaitingTitle(session, busy, now = Date.now()) {
+  if (!session || settled.has(session.sessionId)) return false;
+  if (titlePending(session, busy, now)) return true;
+  if (!busy && session.sessionId && session.messageCount > 0) settled.add(session.sessionId);
+  return false;
+}

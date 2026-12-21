@@ -10,10 +10,9 @@
 //              Source Control view. The committed half is a copy kept in the
 //              repository's .git folder: anywhere else, VS Code asks whether
 //              the file's folder is to be trusted.
-//   zed        `--diff` cannot be pointed at a project — it lands in whichever
-//              one is in front and adds folders to it. The file is opened in
-//              its project instead, at the first changed line; Zed marks the
-//              changes in the editor by itself.
+//   zed        Has a two-file diff on its command line as well. The project
+//              goes in the same command: it picks the window the diff lands in,
+//              which would otherwise go by the folder the launcher runs from.
 //   folder     An app we know nothing more about than that it opens things.
 
 const path = require('path');
@@ -226,7 +225,12 @@ function vscodeWindowsFor(state, root, { realpath, readText }) {
  * @returns {Array<[string, string[]]>}
  */
 function openCommands(editor, root, { file = null, oldCopy = null, line = 1, window = root } = {}) {
-  if (editor.kind === 'zed') return [[editor.bin, file ? [root, `${file}:${line}`] : [root]]];
+  if (editor.kind === 'zed') {
+    const at = `${file}:${line}`;
+    // Options first: after a path, Zed takes everything for one more path.
+    if (file && oldCopy) return [[editor.bin, ['--diff', oldCopy, at, root]]];
+    return [[editor.bin, file ? [root, at] : [root]]];
+  }
   if (editor.kind === 'vscode') {
     // The folder first: it brings that project's window to the front, or opens
     // it, and -r then means that window.

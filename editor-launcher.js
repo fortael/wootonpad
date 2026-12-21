@@ -123,7 +123,7 @@ function createEditorLauncher({ fs, os, execFile, platform, tmpDir, log = consol
           target.line = firstChangedLine(old.toString('utf8'), fs.readFileSync(full, 'utf8'));
         } else {
           // Deleted: there is only the old half, next to an empty new one.
-          target.file = editor.kind === 'zed' ? target.oldCopy : await writeCopy(root, 'deleted', file, '');
+          target.file = await writeCopy(root, 'deleted', file, '');
         }
       }
       for (const [bin, args] of openCommands(editor, root, target)) await run(bin, args);

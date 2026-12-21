@@ -21,6 +21,11 @@ import {
   isMemoryCall, describeMemoryCall, memoryReadText, memoryCallLines,
 } from './memory-tools.js';
 import { isServiceTool, describeMcpCall, describeToolNames, readableResult } from './mcp-tools.js';
+import { issuesIn } from './jira-issues.js';
+import { lettersIn, slackMessagesIn } from './message-lists.js';
+import { calendarIn } from './calendar-events.js';
+import { store } from './store.js';
+import { linkStatuses } from './link-statuses.js';
 import { LUCIDE } from './lucide-icons.js';
 import { isInterruptLine } from './turn-start.js';
 import { agentEnvelope, launchedAgent, injectedText, compactSummary, finishedTask } from './agent-message.js';
@@ -999,6 +1004,7 @@ function renderServiceCard(block, opts = {}) {
   el.className = `sbx-wtool sbx-wtool--service sbx-wtool--${call.kind} jsonl-tool-block`;
   el.style.setProperty('--service', call.color);
   el.dataset.wtool = 'service';
+  el.dataset.service = call.service;
   el.dataset.keepOpen = '1';
   if (block.id) el.dataset.toolUseId = block.id;
 
@@ -1018,10 +1024,229 @@ function renderServiceCard(block, opts = {}) {
   return el;
 }
 
+/** Issues listed before the rest are left to the result. */
+const ISSUE_ROWS = 8;
+
+function issueLink(issue, text) {
+  if (!issue.url) return wtoolPart('span', 'sbx-issue__key', text);
+  const a = wtoolPart('a', 'sbx-issue__key', text);
+  a.href = issue.url;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.title = `Open in Jira: ${issue.url}`;
+  a.appendChild(makeIcon('square-arrow-out-up-right', 10));
+  return a;
+}
+
+/**
+ * How an issue stands. Agents often ask for the title alone; then it is the
+ * status last seen by any session, which the tooltip owns up to.
+ */
+function issueStatus(issue) {
+  const kept = issue.status ? null : linkStatuses.all[issue.key];
+  const status = issue.status || (kept?.text ? kept : null);
+  if (!status) return null;
+  const el = wtoolPart('span', `sbx-issue__status${status.state ? ` is-${status.state}` : ''}`, status.text);
+  if (kept) el.title = `Not in this answer. Last seen ${relativeTime(kept.at, Date.now())}`;
+  return el;
+}
+
+function issuePerson(label, name) {
+  const el = wtoolPart('span', 'sbx-issue__person');
+  el.append(wtoolPart('span', 'sbx-issue__label', label), ` ${name || 'nobody'}`);
+  return el;
+}
+
+/**
+ * What Jira said, as the issue itself: its title, how it stands, whose it is
+ * and how it starts. Several are a list. Only what the answer carries is shown;
+ * the answer as it came stays under it, folded.
+ */
+function renderIssues(card, text) {
+  card.querySelector(':scope > .sbx-issues')?.remove();
+  const issues = issuesIn(text, cardCalls.get(card)?.input, store.taskBaseUrl);
+  if (!issues.length) return;
+  const box = wtoolPart('div', 'sbx-issues');
+
+  if (issues.length > 1) {
+    for (const issue of issues.slice(0, ISSUE_ROWS)) {
+      const row = wtoolPart('div', 'sbx-issue__row');
+      const title = wtoolPart('span', 'sbx-issue__summary', issue.summary);
+      title.title = issue.summary;
+      row.append(issueLink(issue, issue.key), title);
+      if (issue.assignee) row.append(wtoolPart('span', 'sbx-issue__person', issue.assignee));
+      const status = issueStatus(issue);
+      if (status) row.append(status);
+      box.append(row);
+    }
+    if (issues.length > ISSUE_ROWS) {
+      box.append(wtoolPart('div', 'sbx-issue__label', `+ ${issues.length - ISSUE_ROWS} more in the result`));
+    }
+  } else {
+    const [issue] = issues;
+    // The key is the link now; said twice it is noise.
+    const detail = wtoolHead(card).querySelector('.sbx-wtool__detail');
+    if (detail?.textContent === issue.key) detail.remove();
+    const title = wtoolPart('div', 'sbx-issue__title');
+    title.append(issueLink(issue, issue.key), wtoolPart('span', '', issue.summary));
+    box.append(title);
+    const meta = wtoolPart('div', 'sbx-issue__meta');
+    const status = issueStatus(issue);
+    if (status) meta.append(status);
+    if (issue.assignee !== undefined) meta.append(issuePerson('Assignee', issue.assignee));
+    if (issue.reporter !== undefined) meta.append(issuePerson('Reporter', issue.reporter));
+    if (meta.childNodes.length) box.append(meta);
+    if (issue.text) box.append(wtoolPart('div', 'sbx-issue__text', issue.text));
+  }
+  card.appendChild(box);
+}
+
+/** Letters listed before the rest are left to the result. */
+const LETTER_ROWS = 8;
+
+/** Where a letter opens, as a link; plain text when that is not known. */
+function letterLink({ url }, className, text, service) {
+  if (!url) return wtoolPart('span', className, text);
+  const a = wtoolPart('a', className, text);
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.title = `Open in ${service}`;
+  return a;
+}
+
+function letterTime(letter) {
+  const el = wtoolPart('span', 'sbx-letter__time', relativeTime(letter.at));
+  el.title = new Date(letter.at).toLocaleString();
+  return el;
+}
+
+function letterRow(letter, service) {
+  const row = wtoolPart('div', `sbx-letter__row${letter.unread ? ' is-unread' : ''}`);
+  const from = wtoolPart('span', 'sbx-letter__from', letter.from);
+  from.title = letter.unread ? `${letter.from} — unread` : letter.from;
+  const text = letter.text.replace(/\n/g, ' ');
+  const line = wtoolPart('span', 'sbx-letter__line');
+  line.append(letterLink(letter, 'sbx-letter__subject', letter.subject || text, service));
+  if (letter.subject && text) line.append(wtoolPart('span', 'sbx-letter__snippet', text));
+  row.append(from, line);
+  if (letter.count > 1) {
+    const count = wtoolPart('span', 'sbx-letter__count', String(letter.count));
+    count.title = `${letter.count} messages in the conversation`;
+    row.append(count);
+  }
+  if (letter.where) row.append(wtoolPart('span', 'sbx-letter__time', letter.where));
+  if (letter.at) row.append(letterTime(letter));
+  return row;
+}
+
+/**
+ * What Gmail or Slack said, as the letters themselves: a list of who, about
+ * what and when, or the one that was read with how it starts. The answer as it
+ * came stays under it, folded.
+ */
+function renderLetters(card, letters, service) {
+  card.querySelector(':scope > .sbx-letters')?.remove();
+  if (!letters.length) return;
+  const box = wtoolPart('div', 'sbx-letters');
+  if (letters.length > 1) {
+    for (const letter of letters.slice(0, LETTER_ROWS)) box.append(letterRow(letter, service));
+    if (letters.length > LETTER_ROWS) {
+      box.append(wtoolPart('div', 'sbx-issue__label', `+ ${letters.length - LETTER_ROWS} more in the result`));
+    }
+  } else {
+    const [letter] = letters;
+    if (letter.subject) {
+      const title = wtoolPart('div', 'sbx-issue__title');
+      title.append(letterLink(letter, 'sbx-letter__subject', letter.subject, service));
+      box.append(title);
+    }
+    const meta = wtoolPart('div', 'sbx-issue__meta');
+    if (letter.from) meta.append(issuePerson('From', letter.from));
+    if (letter.to) meta.append(issuePerson('To', letter.to));
+    if (letter.where) meta.append(issuePerson('In', letter.where));
+    if (letter.at) meta.append(letterTime(letter));
+    if (letter.url && !letter.subject) meta.append(letterLink(letter, 'sbx-issue__key', `Open in ${service}`, service));
+    if (meta.childNodes.length) box.append(meta);
+    if (letter.text) box.append(wtoolPart('div', 'sbx-issue__text', letter.text));
+  }
+  card.appendChild(box);
+}
+
+function eventAnswer(event) {
+  const said = event.cancelled ? { text: 'Cancelled', state: '' } : event.answer;
+  return said && wtoolPart('span', `sbx-issue__status${said.state ? ` is-${said.state}` : ''}`, said.text);
+}
+
+function eventRow(event, sameDay) {
+  const row = wtoolPart('div', `sbx-letter__row${event.cancelled ? ' is-cancelled' : ''}`);
+  const line = wtoolPart('span', 'sbx-letter__line');
+  line.append(letterLink(event, 'sbx-letter__subject', event.title, 'Google Calendar'));
+  if (event.place) line.append(wtoolPart('span', 'sbx-letter__snippet', event.place));
+  line.title = [event.title, event.place].filter(Boolean).join(' · ');
+  row.append(
+    wtoolPart('span', 'sbx-event__day', sameDay ? '' : event.day),
+    wtoolPart('span', 'sbx-event__time', event.time),
+    line,
+  );
+  if (event.call && !event.cancelled) row.append(letterLink({ url: event.call }, 'sbx-issue__key', 'Join', 'the call'));
+  const answer = eventAnswer(event);
+  if (answer) row.append(answer);
+  return row;
+}
+
+/**
+ * What Google Calendar said: the events day by day, the one that was read or
+ * made with who is in it, or the calendars there are.
+ */
+function renderCalendar(card, { events, calendars }) {
+  card.querySelector(':scope > .sbx-letters')?.remove();
+  if (!events.length && !calendars.length) return;
+  const box = wtoolPart('div', 'sbx-letters');
+  const all = events.length ? events : calendars;
+  if (calendars.length) {
+    for (const calendar of calendars.slice(0, LETTER_ROWS)) {
+      const row = wtoolPart('div', 'sbx-letter__row');
+      row.append(wtoolPart('span', 'sbx-letter__line', calendar.name));
+      if (calendar.primary) row.append(wtoolPart('span', 'sbx-issue__status', 'Main'));
+      if (calendar.zone) row.append(wtoolPart('span', 'sbx-letter__time', calendar.zone));
+      box.append(row);
+    }
+  } else if (events.length > 1) {
+    events.slice(0, LETTER_ROWS).forEach((event, i) => box.append(eventRow(event, events[i - 1]?.day === event.day)));
+  } else {
+    const [event] = events;
+    const title = wtoolPart('div', `sbx-issue__title${event.cancelled ? ' is-cancelled' : ''}`);
+    title.append(letterLink(event, 'sbx-letter__subject', event.title, 'Google Calendar'));
+    const meta = wtoolPart('div', 'sbx-issue__meta');
+    const answer = eventAnswer(event);
+    if (answer) meta.append(answer);
+    meta.append(issuePerson(event.day, event.time));
+    if (event.place) meta.append(issuePerson('Where', event.place));
+    if (event.organizer) meta.append(issuePerson('Organizer', event.organizer));
+    if (event.guests) meta.append(issuePerson('Guests', String(event.guests)));
+    if (event.call && !event.cancelled) meta.append(letterLink({ url: event.call }, 'sbx-issue__key', 'Join', 'the call'));
+    box.append(title, meta);
+    if (event.text) box.append(wtoolPart('div', 'sbx-issue__text', event.text));
+  }
+  if (all.length > LETTER_ROWS) {
+    box.append(wtoolPart('div', 'sbx-issue__label', `+ ${all.length - LETTER_ROWS} more in the result`));
+  }
+  card.appendChild(box);
+}
+
 /** Its answer: folded past a line, because a service answers with a page of JSON. */
 function applyServiceResult(card, data) {
   const { content, isError } = unwrapResult(data);
-  const text = readableResult(wootonResultText(content));
+  const raw = wootonResultText(content);
+  const text = readableResult(raw);
+  if (!isError) {
+    const { service } = card.dataset;
+    if (service === 'jira') renderIssues(card, raw);
+    else if (service === 'gmail') renderLetters(card, lettersIn(raw), 'Gmail');
+    else if (service === 'calendar') renderCalendar(card, calendarIn(raw));
+    else if (service === 'slack') renderLetters(card, slackMessagesIn(raw, cardCalls.get(card)?.input), 'Slack');
+  }
   const lines = text.split('\n').filter(row => row.trim());
   renderWootonResult(card, text, { isError, lines: lines.length }, 1);
   setWootonStatus(card, isError ? 'error' : 'done', isError ? (lines[0] || '').slice(0, 120) : '');

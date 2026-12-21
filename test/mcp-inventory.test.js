@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 
 const {
-  readMcpInventory, resolveServerConfig, addMcpServer, removeMcpServer, normalizeServerDefinition,
+  readMcpInventory, resolveServerConfig, addServerArgv, removeServerArgv, removeMcpServer, normalizeServerDefinition,
 } = require('../mcp-inventory');
 
 function makeHome() {
@@ -42,9 +42,10 @@ test('every place Claude can define an MCP server is listed, tagged with its sco
 
     assert.deepEqual(Object.keys(byName).sort(), ['fromMcpJson', 'fromProject', 'fromSettings', 'fromUser']);
     assert.equal(byName.fromSettings.scope, 'settings');
-    assert.equal(byName.fromSettings.writable, true, 'settings.json is the file the panel can write');
+    assert.equal(byName.fromSettings.writable, true, 'settings.json is the file the panel can edit');
     assert.equal(byName.fromUser.scope, 'user');
-    assert.equal(byName.fromUser.writable, false);
+    assert.equal(byName.fromUser.writable, true, 'the CLI takes it out');
+    assert.equal(byName.fromProject.writable, false);
     assert.equal(byName.fromMcpJson.transport, 'stdio', 'a command with no type is stdio');
     assert.equal(byName.fromMcpJson.disabled, true, 'disabledMcpServers is honoured across files');
     assert.equal(byName.fromProject.projectPath, '/some/project');
@@ -147,32 +148,30 @@ test('plugins are listed with what they provide, and enabled-but-missing ones ar
   }
 });
 
-test('adding a server writes settings.json without disturbing the rest of it', () => {
+test('a server is added and removed through the CLI, for the whole account', () => {
+  assert.deepEqual(
+    addServerArgv({ name: 'linear', type: 'http', url: 'https://mcp.linear.app/mcp' }),
+    ['mcp', 'add-json', '--scope', 'user', 'linear', '{"type":"http","url":"https://mcp.linear.app/mcp"}'],
+  );
+  const slack = addServerArgv({ name: 'slack', type: 'http', url: 'https://x', oauth: { clientId: '1.2', callbackPort: 3118 } });
+  assert.deepEqual(JSON.parse(slack.at(-1)).oauth, { clientId: '1.2', callbackPort: 3118 });
+  assert.deepEqual(removeServerArgv('linear'), ['mcp', 'remove', '--scope', 'user', 'linear']);
+  assert.throws(() => removeServerArgv('--all'), /Unknown server/);
+  assert.throws(() => addServerArgv({ name: 'a.dot', type: 'http', url: 'https://x' }), /Name must be/);
+});
+
+test('a server left in settings.json is marked as ignored and can be taken out', () => {
   const home = makeHome();
+  const file = path.join(home.configDir, 'settings.json');
   try {
-    write(path.join(home.configDir, 'settings.json'), { model: 'opus', permissions: { allow: ['Bash'] } });
+    write(file, { model: 'opus', mcpServers: { old: { type: 'http', url: 'https://x' } } });
+    write(home.userConfigPath, { mcpServers: { fine: { type: 'http', url: 'https://y' } } });
+    const { servers } = readMcpInventory({ configDir: home.configDir, userConfigPath: home.userConfigPath });
+    assert.deepEqual(servers.map(s => [s.name, s.ignored]), [['fine', false], ['old', true]]);
 
-    addMcpServer({
-      configDir: home.configDir,
-      definition: { name: 'linear', type: 'http', url: 'https://mcp.linear.app/mcp' },
-    });
-
-    const after = JSON.parse(fs.readFileSync(path.join(home.configDir, 'settings.json'), 'utf8'));
-    assert.equal(after.model, 'opus');
-    assert.deepEqual(after.permissions, { allow: ['Bash'] });
-    assert.deepEqual(after.mcpServers.linear, { type: 'http', url: 'https://mcp.linear.app/mcp' });
-
-    assert.throws(
-      () => addMcpServer({ configDir: home.configDir, definition: { name: 'linear', type: 'http', url: 'https://mcp.linear.app/mcp' } }),
-      /already exists/,
-    );
-
-    removeMcpServer({ configDir: home.configDir, name: 'linear' });
-    const removed = JSON.parse(fs.readFileSync(path.join(home.configDir, 'settings.json'), 'utf8'));
-    assert.ok(!('mcpServers' in removed), 'the last server takes the empty key with it');
-    assert.equal(removed.model, 'opus');
-
-    assert.throws(() => removeMcpServer({ configDir: home.configDir, name: 'linear' }), /not defined/);
+    removeMcpServer({ configDir: home.configDir, name: 'old' });
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { model: 'opus' });
+    assert.throws(() => removeMcpServer({ configDir: home.configDir, name: 'old' }), /not defined/);
   } finally {
     fs.rmSync(home.dir, { recursive: true, force: true });
   }

@@ -7,10 +7,12 @@
 // panel shows all of them with the file they came from, so "why is this server
 // here" has an answer.
 //
-// Reading only, with one exception: settings.json (see addMcpServer /
-// removeMcpServer). It lives inside the config dir, it is small, and it is not
+// Reading only, with one exception: settings.json (see removeMcpServer and
+// setServerEnabled). It lives inside the config dir, it is small, and it is not
 // the file a running CLI rewrites on every startup — unlike .claude.json,
-// which carries per-project state and would be a clobber risk.
+// which carries per-project state and would be a clobber risk. The CLI does not
+// load `mcpServers` from settings.json, though earlier versions of this app
+// wrote them there: such a row is `ignored`, and the panel offers to move it.
 
 const fs = require('fs');
 const path = require('path');
@@ -307,7 +309,7 @@ function readMcpInventory({ configDir, userConfigPath, maxProjectServers = 200, 
     scope: 'user',
     scopeLabel: 'user (.claude.json)',
     sourcePath: userConfigPath || '',
-    writable: false,
+    writable: true,
   }, globallyDisabled);
 
   collect(servers, mcpJson.mcpServers, {
@@ -352,7 +354,10 @@ function readMcpInventory({ configDir, userConfigPath, maxProjectServers = 200, 
 
   // Off for the account, whatever it is — see setServerEnabled.
   const denied = disabledSet((settings.deniedMcpServers || []).map(d => d?.serverName).filter(Boolean));
-  for (const server of servers) server.off = denied.has(server.name);
+  for (const server of servers) {
+    server.off = denied.has(server.name);
+    server.ignored = server.scope === 'settings' || server.scope === 'settings-local';
+  }
 
   const rank = s => (s.scope === 'project' ? 2 : s.scope === 'plugin' ? 1 : 0);
   servers.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
@@ -367,14 +372,13 @@ function readMcpInventory({ configDir, userConfigPath, maxProjectServers = 200, 
       { name: '.mcp.json', path: mcpJsonPath, exists: exists(mcpJsonPath) },
       ...(userConfigPath ? [{ name: '.claude.json', path: userConfigPath, exists: exists(userConfigPath) }] : []),
     ],
-    // The file "Add MCP" writes into, so the panel can say so before saving.
-    writeTarget: settingsPath,
   };
 }
 
 // ── Writing ─────────────────────────────────────────────────────────
 
-const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+// The CLI's own rule for a server's name.
+const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const BAD_KEY_RE = /[\s:=]/;
 
 function asStringMap(value, label) {
@@ -394,7 +398,7 @@ function asStringMap(value, label) {
 function normalizeServerDefinition(def) {
   const name = String(def?.name || '').trim();
   if (!NAME_RE.test(name)) {
-    throw new Error('Name must be 1–64 characters: letters, digits, dot, dash or underscore.');
+    throw new Error('Name must be 1–64 characters: letters, digits, dash or underscore.');
   }
   const type = String(def?.type || '').trim().toLowerCase();
   if (!['stdio', 'http', 'sse'].includes(type)) throw new Error('Type must be stdio, http or sse.');
@@ -419,6 +423,10 @@ function normalizeServerDefinition(def) {
   const headers = asStringMap(def?.headers, 'headers');
   const config = { type, url };
   if (headers) config.headers = headers;
+  if (def?.oauth?.clientId) {
+    config.oauth = { clientId: String(def.oauth.clientId) };
+    if (Number(def.oauth.callbackPort)) config.oauth.callbackPort = Number(def.oauth.callbackPort);
+  }
   return { name, config };
 }
 
@@ -431,18 +439,18 @@ function writeJsonAtomic(file, data) {
   fs.renameSync(tmp, file);
 }
 
-function addMcpServer({ configDir, definition }) {
+// Adding is the CLI's job. A server written into settings.json is never loaded,
+// and the file that is read, .claude.json, is rewritten by every running
+// `claude`, so nobody else can safely write it.
+function addServerArgv(definition) {
   const { name, config } = normalizeServerDefinition(definition);
-  const settingsPath = path.join(configDir, 'settings.json');
-  const settings = readJson(settingsPath) || {};
-  const servers = (settings.mcpServers && typeof settings.mcpServers === 'object') ? settings.mcpServers : {};
-  if (servers[name] && !definition.overwrite) {
-    throw new Error(`"${name}" already exists in settings.json.`);
-  }
-  settings.mcpServers = { ...servers, [name]: config };
-  writeJsonAtomic(settingsPath, settings);
-  return { name, path: settingsPath };
+  return ['mcp', 'add-json', '--scope', 'user', name, JSON.stringify(config)];
 }
+
+const removeServerArgv = (name) => {
+  if (!NAME_RE.test(String(name))) throw new Error('Unknown server.');
+  return ['mcp', 'remove', '--scope', 'user', String(name)];
+};
 
 // Only settings.json entries can be removed here — that is the one file this
 // module owns. Anything else is refused so the panel can say where the server
@@ -525,7 +533,8 @@ function resolveServerConfig({ configDir, userConfigPath, id }) {
 module.exports = {
   readMcpInventory,
   resolveServerConfig,
-  addMcpServer,
+  addServerArgv,
+  removeServerArgv,
   removeMcpServer,
   setServerEnabled,
   normalizeServerDefinition,

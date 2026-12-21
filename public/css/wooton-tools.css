@@ -394,6 +394,145 @@
   box-shadow: var(--shadow-focus-ring);
 }
 
+/* ─── Jira issues — renderIssues in message-render.js ───────────── */
+
+.sbx-issues {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding-left: calc(20px + var(--space-2));
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
+.sbx-issue__title {
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+.sbx-issue__title .sbx-issue__key { margin-right: var(--space-2); }
+
+.sbx-issue__key {
+  flex: none;
+  color: var(--wtool-accent);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  white-space: nowrap;
+}
+a.sbx-issue__key:hover { text-decoration: underline; }
+.sbx-issue__key .sb-icon { display: inline-block; margin-left: 3px; vertical-align: 0; opacity: 0.7; }
+
+.sbx-issue__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--space-3);
+}
+
+.sbx-issue__person { flex: none; color: var(--text-secondary); font-size: var(--text-2xs); }
+.sbx-issue__label { color: var(--text-tertiary); font-size: var(--text-2xs); }
+
+/* The same colours as the status of a saved link: .sbx-work__status. */
+.sbx-issue__status {
+  --tone: var(--text-tertiary);
+  flex: none;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+  color: color-mix(in srgb, var(--tone) 80%, var(--text-primary));
+  font-size: var(--text-2xs);
+  white-space: nowrap;
+}
+.sbx-issue__status.is-doing { --tone: var(--blue-500); }
+.sbx-issue__status.is-done { --tone: var(--status-running); }
+.sbx-issue__status.is-waiting { --tone: var(--orange-400); }
+
+.sbx-issue__text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+  color: var(--text-secondary);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.sbx-issue__row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.sbx-issue__summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+/* ─── Gmail, Slack and Calendar — renderLetters, renderCalendar in message-render.js ─ */
+
+.sbx-letters {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding-left: calc(20px + var(--space-2));
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
+.sbx-letter__row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* One width, so the subjects line up under each other. */
+.sbx-letter__from {
+  position: relative;
+  flex: none;
+  width: clamp(80px, 22%, 170px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+.sbx-letter__row.is-unread .sbx-letter__from,
+.sbx-letter__row.is-unread .sbx-letter__subject { font-weight: var(--weight-semibold); color: var(--text-primary); }
+
+.sbx-letter__line {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sbx-letter__subject { color: var(--text-primary); text-decoration: none; }
+a.sbx-letter__subject:hover { color: var(--wtool-accent); text-decoration: underline; }
+.sbx-letter__snippet { margin-left: var(--space-2); color: var(--text-tertiary); }
+
+.sbx-letter__count {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--wtool-accent) 14%, transparent);
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+}
+.sbx-letter__time { flex: none; color: var(--text-tertiary); font-size: var(--text-2xs); white-space: nowrap; }
+
+/* The day once, then its events under it. */
+.sbx-event__day { flex: none; min-width: 6.2em; color: var(--text-primary); font-weight: var(--weight-medium); }
+.sbx-event__time { flex: none; min-width: 7.6em; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.sbx-letter__row.is-cancelled .sbx-letter__subject,
+.sbx-issue__title.is-cancelled { color: var(--text-tertiary); text-decoration: line-through; }
+
 /* The server's own lines, one per row: a list, not a document. Recessed into
    the card with the app's backdrop, which is darker than the card in the dark
    theme and lighter in the light one. */

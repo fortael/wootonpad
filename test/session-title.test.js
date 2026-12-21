@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  sessionTitle, sessionSubtitle, sessionFirstPrompt, titlePending, titleSource,
+  sessionTitle, sessionSubtitle, sessionFirstPrompt, titlePending, awaitingTitle, titleSource,
 } = require('../src/vue/session-title.js');
 
 // The order is the whole decision, so these are the tests: which of the three
@@ -180,4 +180,21 @@ test('a session from hours ago is not waiting for its title', () => {
   const old = { summary: 'Ping', messageCount: 8, created: '2026-12-20T17:45:56Z', modified: '2026-12-20T21:34:21Z' };
   assert.equal(titlePending(old, true, AT), false);
   assert.equal(titlePending({ ...old, created: '2026-12-20T21:30:00Z' }, true, AT), true);
+});
+
+// "Ping" again, within its first minutes: every turn brought the bar back and
+// then the same name.
+test('a session that ended a turn untitled does not wait again on the next one', () => {
+  const start = Date.parse('2026-12-22T10:00:00Z');
+  const at = (seconds, busy, messageCount, touched) => awaitingTitle({
+    sessionId: 'ping', summary: 'Ping', messageCount,
+    created: new Date(start).toISOString(), modified: new Date(start + touched * 1000).toISOString(),
+  }, busy, start + seconds * 1000);
+  assert.equal(at(0, false, 0, 0), false); // nothing said yet: the wait is still to come
+  assert.equal(at(2, true, 1, 1), true);
+  assert.equal(at(4, false, 2, 3), true);  // a pause inside the turn
+  assert.equal(at(6, true, 2, 3), true);
+  assert.equal(at(20, false, 3, 8), false);
+  assert.equal(at(60, true, 3, 8), false);
+  assert.equal(at(62, false, 5, 61), false);
 });

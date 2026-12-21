@@ -115,7 +115,16 @@ contextBridge.exposeInMainWorld('api', {
   getAccountMcp: (id) => ipcRenderer.invoke('get-account-mcp', id),
   checkAccountMcp: (id, serverId) => ipcRenderer.invoke('check-account-mcp', id, serverId),
   addAccountMcp: (id, definition) => ipcRenderer.invoke('add-account-mcp', id, definition),
-  removeAccountMcp: (id, name) => ipcRenderer.invoke('remove-account-mcp', id, name),
+  removeAccountMcp: (id, name, scope) => ipcRenderer.invoke('remove-account-mcp', id, name, scope),
+  moveAccountMcp: (id, name) => ipcRenderer.invoke('move-account-mcp', id, name),
+  // Connectors of claude.ai's directory (connector-directory.js). Connecting
+  // names one by its directory id; signing in happens in the browser and comes
+  // back as events: 'waiting' (with the link), 'done', 'failed', 'cancelled'.
+  getConnectorDirectory: (query) => ipcRenderer.invoke('connector-directory', query),
+  connectConnector: (id, connectorId, url) => ipcRenderer.invoke('connector-connect', id, connectorId, url),
+  startMcpLogin: (id, name) => ipcRenderer.invoke('account-mcp-login', id, name),
+  cancelMcpLogin: (id) => ipcRenderer.invoke('account-mcp-login-cancel', id),
+  onMcpLoginEvent: (callback) => subscribe('account-mcp-login-event', callback),
   // Plugin marketplaces. The catalogue is read from the marketplace checkouts
   // already on disk; installing runs `claude plugin …` as that account.
   getPluginCatalog: (id, options) => ipcRenderer.invoke('get-plugin-catalog', id, options),
@@ -170,6 +179,9 @@ contextBridge.exposeInMainWorld('api', {
   setProjectHidden: (projectPath, hidden) => ipcRenderer.invoke('set-project-hidden', projectPath, hidden),
   // What is being worked on in a working tree — worktrees.js.
   setWorkLinks: (folder, change) => ipcRenderer.invoke('set-work-links', folder, change),
+  getLinkStatuses: () => ipcRenderer.invoke('get-link-statuses'),
+  refreshLinkStatuses: (folder, opts) => ipcRenderer.invoke('refresh-link-statuses', folder, opts),
+  onLinkStatusesChanged: (callback) => subscribe('link-statuses-changed', callback),
   setWorktreeAlias: (folder, alias) => ipcRenderer.invoke('set-worktree-alias', folder, alias),
   setWorktreeGlyph: (folder, glyph) => ipcRenderer.invoke('set-worktree-glyph', folder, glyph),
   createWorktree: (folder, options) => ipcRenderer.invoke('create-worktree', folder, options),

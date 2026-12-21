@@ -790,7 +790,7 @@
             <div class="settings-field">
               <div class="settings-field-info">
                 <span class="settings-label">GitLab Token</span>
-                <div class="settings-description">Personal access token for GitLab API (read_api scope). Used for downloading project avatars.</div>
+                <div class="settings-description">Personal access token for GitLab API (read_api scope). Used for project avatars and for how saved merge requests stand.</div>
               </div>
               <div class="settings-field-control">
                 <input

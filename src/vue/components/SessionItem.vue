@@ -28,7 +28,7 @@
             class="buddy-badge"
             data-tooltip="Started by Buddy"
           ><SbIcon name="sparkles" :size="12" /></span>
-          <!-- The name is still being decided — see titlePending. The bar is
+          <!-- The name is still being decided — see awaitingTitle. The bar is
                the honest shape of "a title is coming", and the sentence that
                opened the conversation is already on the line below. -->
           <span
@@ -120,7 +120,7 @@ import { contextPercent, formatContextLabel, contextTokensFor } from '../context
 import { sessionChurn } from '../session-churn.js';
 import { tick, fastTick } from '../time-tick.js';
 import {
-  sessionTitle, sessionSubtitle, sessionFirstPrompt, titlePending,
+  sessionTitle, sessionSubtitle, sessionFirstPrompt, awaitingTitle,
 } from '../session-title.js';
 import { store } from '../store.js';
 import { unreadFor, formatUnread, unreadStillComing } from '../unread.js';
@@ -166,9 +166,9 @@ const displayName = computed(() => sessionTitle(props.session, props.session.ses
 // the bar comes down within a few seconds of the wait being over rather than at
 // the next half-minute. See time-tick.js.
 const pending = computed(() => {
-  if (!titlePending(props.session, props.isBusy)) { tick.value; return false; }
+  if (!awaitingTitle(props.session, props.isBusy)) { tick.value; return false; }
   fastTick.value;
-  return titlePending(props.session, props.isBusy);
+  return awaitingTitle(props.session, props.isBusy);
 });
 // While the title is being decided the row would otherwise show the opening
 // sentence twice — once as the placeholder's stand-in and once beneath it. The
