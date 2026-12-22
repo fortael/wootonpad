@@ -3,34 +3,34 @@ const assert = require('node:assert/strict');
 const { matchProjectPaths, projectName } = require('../src/vue/project-search.js');
 
 const projects = [
-  { projectPath: '/Users/zakhar/Projects/wootonpad' },
-  { projectPath: '/Users/zakhar/Projects/notes-site' },
-  { projectPath: '/Users/zakhar/work/invoices' },
+  { projectPath: '/Users/demo/Projects/wootonpad' },
+  { projectPath: '/Users/demo/Projects/notes-site' },
+  { projectPath: '/Users/demo/work/invoices' },
   { projectPath: '/srv/deploy/wootonpad-staging' },
 ];
 
 const paths = (query) => [...matchProjectPaths(projects, query)];
 
 test('matches on the project name', () => {
-  assert.deepEqual(paths('invoices'), ['/Users/zakhar/work/invoices']);
+  assert.deepEqual(paths('invoices'), ['/Users/demo/work/invoices']);
 });
 
 test('matching is case-insensitive and partial', () => {
   assert.deepEqual(paths('WOOTON'), [
-    '/Users/zakhar/Projects/wootonpad',
+    '/Users/demo/Projects/wootonpad',
     '/srv/deploy/wootonpad-staging',
   ]);
 });
 
 test('matches on the folder the project sits in', () => {
-  assert.deepEqual(paths('work'), ['/Users/zakhar/work/invoices']);
+  assert.deepEqual(paths('work'), ['/Users/demo/work/invoices']);
 });
 
 // The whole path would match every project on the machine for these two, which
 // is the reason folder matching starts below the home directory.
 test('the home directory is not part of the folder', () => {
   assert.deepEqual(paths('users'), []);
-  assert.deepEqual(paths('zakhar'), []);
+  assert.deepEqual(paths('demo'), []);
 });
 
 test('a name that only the path carries still matches from the folder', () => {
@@ -49,8 +49,8 @@ test('survives a missing or malformed project list', () => {
 });
 
 test('projectName is the last segment, trailing slash or not', () => {
-  assert.equal(projectName('/Users/zakhar/Projects/wootonpad'), 'wootonpad');
-  assert.equal(projectName('/Users/zakhar/Projects/wootonpad/'), 'wootonpad');
+  assert.equal(projectName('/Users/demo/Projects/wootonpad'), 'wootonpad');
+  assert.equal(projectName('/Users/demo/Projects/wootonpad/'), 'wootonpad');
   assert.equal(projectName(''), '');
   assert.equal(projectName('C:\\Users\\u\\wootonpad'), 'wootonpad');
 });

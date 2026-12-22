@@ -9,8 +9,8 @@ const { encodeProjectPath } = require('../encode-project-path');
 
 test('POSIX path inside a distribution becomes a UNC path', () => {
   assert.equal(
-    wslToWindowsPath('/home/delirus/work/wootonpad', 'Ubuntu'),
-    '\\\\wsl.localhost\\Ubuntu\\home\\delirus\\work\\wootonpad'
+    wslToWindowsPath('/home/demo/work/wootonpad', 'Ubuntu'),
+    '\\\\wsl.localhost\\Ubuntu\\home\\demo\\work\\wootonpad'
   );
 });
 
@@ -59,7 +59,7 @@ test('windowsToWslPath round-trips a UNC translation of a mounted path', () => {
 // as /mnt/c/… — a Windows fs call cannot open that either, so it must be
 // flagged for translation just like a distribution-local path.
 test('every POSIX absolute path is flagged for translation, /mnt/ included', () => {
-  assert.equal(isPosixAbsolutePath('/home/delirus/work'), true);
+  assert.equal(isPosixAbsolutePath('/home/demo/work'), true);
   assert.equal(isPosixAbsolutePath('/mnt/c/Users/foo'), true);
   assert.equal(isPosixAbsolutePath('C:\\Users\\foo'), false);
   assert.equal(isPosixAbsolutePath('\\\\wsl.localhost\\Ubuntu\\home'), false);
@@ -78,15 +78,15 @@ test('a /mnt/ project translates to its drive letter, not to UNC', () => {
 // string but that CreateFile would reject — checked with path.win32 explicitly
 // so it holds when the suite runs on Linux too.
 test('translation output is an absolute path by Windows rules', () => {
-  assert.equal(path.win32.isAbsolute(wslToWindowsPath('/home/delirus/work', 'Ubuntu')), true);
+  assert.equal(path.win32.isAbsolute(wslToWindowsPath('/home/demo/work', 'Ubuntu')), true);
   assert.equal(path.win32.isAbsolute(wslToWindowsPath('/mnt/c/work', 'Ubuntu')), true);
   assert.equal(path.win32.isAbsolute(wslToWindowsPath('/', 'Ubuntu')), true);
 });
 
 test('joining below a translated root keeps it a UNC path', () => {
-  const root = wslToWindowsPath('/home/delirus/work', 'Ubuntu');
+  const root = wslToWindowsPath('/home/demo/work', 'Ubuntu');
   const child = path.win32.join(root, 'src', 'main.js');
-  assert.equal(child, '\\\\wsl.localhost\\Ubuntu\\home\\delirus\\work\\src\\main.js');
+  assert.equal(child, '\\\\wsl.localhost\\Ubuntu\\home\\demo\\work\\src\\main.js');
   assert.equal(path.win32.isAbsolute(child), true);
 });
 
@@ -96,13 +96,13 @@ test('joining below a translated root keeps it a UNC path', () => {
 // a folder that does not exist. These assertions only bite on Windows, which is
 // where the unit-test job in the PR workflow runs them.
 test('joining a POSIX project path never yields a backslash', () => {
-  const joined = projectJoin('/home/delirus/work/wootonpad', '.claude', 'commands');
-  assert.equal(joined, '/home/delirus/work/wootonpad/.claude/commands');
+  const joined = projectJoin('/home/demo/work/wootonpad', '.claude', 'commands');
+  assert.equal(joined, '/home/demo/work/wootonpad/.claude/commands');
   assert.ok(!joined.includes('\\'), 'a backslash here would break folder-name encoding');
 });
 
 test('the joined path still encodes to the folder Claude would create', () => {
-  const root = '/home/delirus/work/proj';
+  const root = '/home/demo/work/proj';
   assert.equal(encodeProjectPath(projectJoin(root, 'sub')), encodeProjectPath(root + '/sub'));
 });
 
@@ -133,8 +133,8 @@ test('wslExecArgs omits --cd when no working directory is given', () => {
 // distribution. Storing that verbatim would encode the wrong project folder.
 test('a WSL UNC path normalises back to the POSIX path Claude records', () => {
   assert.equal(
-    windowsToWslPath('\\\\wsl.localhost\\Ubuntu\\home\\delirus\\work\\wootonpad'),
-    '/home/delirus/work/wootonpad'
+    windowsToWslPath('\\\\wsl.localhost\\Ubuntu\\home\\demo\\work\\wootonpad'),
+    '/home/demo/work/wootonpad'
   );
   assert.equal(windowsToWslPath('\\\\wsl$\\Ubuntu\\home\\u'), '/home/u');
 });
@@ -145,7 +145,7 @@ test('the distribution root normalises to /', () => {
 });
 
 test('UNC normalisation round-trips with the forward translation', () => {
-  const posix = '/home/delirus/work/wootonpad';
+  const posix = '/home/demo/work/wootonpad';
   assert.equal(windowsToWslPath(wslToWindowsPath(posix, 'Ubuntu')), posix);
 });
 
@@ -218,8 +218,8 @@ test('an internal-only WSL adapter is not offered as a bind address', () => {
 // inside a distribution is the POSIX one. Encoding the translated Windows path
 // would look for a folder that does not exist — this pins the canonical form.
 test('the POSIX form is what encodes to the folder Claude creates', () => {
-  const posix = '/home/delirus/work/wootonpad';
-  assert.equal(encodeProjectPath(posix), '-home-delirus-work-wootonpad');
+  const posix = '/home/demo/work/wootonpad';
+  assert.equal(encodeProjectPath(posix), '-home-demo-work-wootonpad');
   assert.notEqual(
     encodeProjectPath(wslToWindowsPath(posix, 'Ubuntu')),
     encodeProjectPath(posix)

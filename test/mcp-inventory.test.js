@@ -292,7 +292,7 @@ test('the project path goes through hostPath before it reaches the disk', () => 
     fs.mkdirSync(installPath, { recursive: true });
     write(path.join(home.configDir, 'plugins', 'installed_plugins.json'), {
       version: 2,
-      plugins: { 'demo@mkt': [{ scope: 'project', projectPath: '/home/zakhar/repo', installPath }] },
+      plugins: { 'demo@mkt': [{ scope: 'project', projectPath: '/home/demo/repo', installPath }] },
     });
     write(path.join(home.configDir, 'settings.json'), {});
     write(path.join(real, '.claude', 'settings.json'), { enabledPlugins: { 'demo@mkt': true } });
@@ -301,10 +301,10 @@ test('the project path goes through hostPath before it reaches the disk', () => 
     const inv = readMcpInventory({
       configDir: home.configDir,
       userConfigPath: home.userConfigPath,
-      hostPath: (p) => { seen.push(p); return p === '/home/zakhar/repo' ? real : p; },
+      hostPath: (p) => { seen.push(p); return p === '/home/demo/repo' ? real : p; },
     });
     assert.equal(inv.plugins.find(p => p.key === 'demo@mkt').enabled, true);
-    assert.deepEqual(seen, ['/home/zakhar/repo']);
+    assert.deepEqual(seen, ['/home/demo/repo']);
   } finally {
     fs.rmSync(home.dir, { recursive: true, force: true });
   }

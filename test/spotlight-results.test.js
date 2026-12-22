@@ -8,7 +8,7 @@ const session = (id, name, modified, extra = {}) => ({
 
 const projects = () => [
   {
-    projectPath: '/Users/zakhar/Projects/wooton-pad',
+    projectPath: '/Users/demo/Projects/wooton-pad',
     sessions: [
       session('a', 'Board redesign', '2026-09-10T10:00:00Z'),
       session('b', 'Search rework', '2026-09-11T10:00:00Z'),
@@ -16,19 +16,19 @@ const projects = () => [
     ],
   },
   {
-    projectPath: '/Users/zakhar/Projects/my-api',
+    projectPath: '/Users/demo/Projects/my-api',
     sessions: [
       session('d', 'Rate limiting middleware', '2026-09-09T10:00:00Z'),
       session('e', 'wooton-pad client SDK', '2026-09-08T10:00:00Z'),
     ],
   },
   {
-    projectPath: '/Users/zakhar/Projects/retired',
+    projectPath: '/Users/demo/Projects/retired',
     sessions: [session('f', 'wooton experiment', '2026-09-12T10:00:00Z')],
   },
 ];
 
-const META = { '/Users/zakhar/Projects/retired': { archived: 1 } };
+const META = { '/Users/demo/Projects/retired': { archived: 1 } };
 
 const ids = (rows) => rows.map(r => r.session.sessionId);
 const paths = (rows) => rows.map(p => p.projectPath);
@@ -42,7 +42,7 @@ test('an empty query is the project list and nothing else', () => {
 
 test('an archived project is offered nowhere', () => {
   const out = spotlightResults({ projects: projects(), query: '', projectMeta: META });
-  assert.ok(!paths(out.projects).includes('/Users/zakhar/Projects/retired'));
+  assert.ok(!paths(out.projects).includes('/Users/demo/Projects/retired'));
 
   const hits = spotlightResults({ projects: projects(), query: 'wooton', projectMeta: META });
   assert.ok(!ids(hits.sessions).includes('f'), 'its sessions do not leak in either');
@@ -50,7 +50,7 @@ test('an archived project is offered nowhere', () => {
 
 test('a matching project comes back with all of its live sessions', () => {
   const out = spotlightResults({ projects: projects(), query: 'wooton-pad', projectMeta: META });
-  assert.deepEqual(paths(out.projects), ['/Users/zakhar/Projects/wooton-pad']);
+  assert.deepEqual(paths(out.projects), ['/Users/demo/Projects/wooton-pad']);
   // b before a: most recent first. c is archived.
   assert.deepEqual(ids(out.sessions).slice(0, 2), ['b', 'a']);
   assert.ok(!ids(out.sessions).includes('c'), 'archived sessions stay put away');
@@ -117,19 +117,19 @@ test('survives missing input', () => {
 
 test('initials find a project the substring matcher would miss', () => {
   const out = spotlightResults({ projects: projects(), query: 'wp', projectMeta: META });
-  assert.deepEqual(paths(out.projects), ['/Users/zakhar/Projects/wooton-pad']);
+  assert.deepEqual(paths(out.projects), ['/Users/demo/Projects/wooton-pad']);
 });
 
 test('projects come back ranked, best first', () => {
   const list = [
-    { projectPath: '/Users/zakhar/Projects/web-api-playground', sessions: [] },
-    { projectPath: '/Users/zakhar/Projects/api', sessions: [] },
+    { projectPath: '/Users/demo/Projects/web-api-playground', sessions: [] },
+    { projectPath: '/Users/demo/Projects/api', sessions: [] },
   ];
   // Both match "api"; the one that is the word wins over the one that spells
   // it out of three separate pieces.
   assert.deepEqual(paths(spotlightResults({ projects: list, query: 'api' }).projects), [
-    '/Users/zakhar/Projects/api',
-    '/Users/zakhar/Projects/web-api-playground',
+    '/Users/demo/Projects/api',
+    '/Users/demo/Projects/web-api-playground',
   ]);
 });
 
@@ -192,7 +192,7 @@ test('an empty query asks the archive nothing', () => {
 
 test('the archive is capped like every other section', () => {
   const many = [{
-    projectPath: '/Users/zakhar/Projects/heap',
+    projectPath: '/Users/demo/Projects/heap',
     sessions: Array.from({ length: 40 }, (_, i) =>
       session('z' + i, 'Archived thing ' + i, '2026-09-01T10:00:00Z', { archived: 1 })),
   }];

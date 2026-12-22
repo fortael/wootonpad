@@ -4,11 +4,11 @@ const { matchProjects, projectMention } = require('../src/vue/project-mentions.j
 const { DEFAULT_PROMPTS, promptButtons } = require('../src/vue/buddy-suggestions.js');
 
 const projects = [
-  { projectPath: '/Users/zakhar/Projects/wootonpad' },
-  { projectPath: '/Users/zakhar/Projects/notes-site' },
-  { projectPath: '/Users/zakhar/work/wooton-invoices' },
-  { projectPath: '/Users/zakhar/.claude/worktrees/fix-thing' },
-  { projectPath: '/Users/zakhar/.wootonpad/groups', isGroupContainer: true },
+  { projectPath: '/Users/demo/Projects/wootonpad' },
+  { projectPath: '/Users/demo/Projects/notes-site' },
+  { projectPath: '/Users/demo/work/wooton-invoices' },
+  { projectPath: '/Users/demo/.claude/worktrees/fix-thing' },
+  { projectPath: '/Users/demo/.wootonpad/groups', isGroupContainer: true },
 ];
 
 const names = (token) => matchProjects(projects, token).map(p => p.name);
@@ -23,7 +23,7 @@ test('a half-typed mention offers the projects it could mean, best first', () =>
 
 test('the prefix Buddy reads is accepted while it is being typed', () => {
   assert.deepEqual(names('project:woot'), ['wooton-invoices', 'wootonpad']);
-  assert.equal(projectMention('/Users/zakhar/Projects/wootonpad'), '@project:/Users/zakhar/Projects/wootonpad ');
+  assert.equal(projectMention('/Users/demo/Projects/wootonpad'), '@project:/Users/demo/Projects/wootonpad ');
 });
 
 test('a bare @ offers everything worth pointing at', () => {
@@ -36,7 +36,7 @@ test('a bare @ offers everything worth pointing at', () => {
 test('the folder a project sits in is offered as its hint, and matches too', () => {
   const [found] = matchProjects(projects, 'work');
   assert.equal(found.name, 'wooton-invoices');
-  assert.equal(found.folder, 'zakhar/work');
+  assert.equal(found.folder, 'demo/work');
 });
 
 test('a Windows project is named and hinted from its backslashed path', () => {

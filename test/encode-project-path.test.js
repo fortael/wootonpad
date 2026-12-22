@@ -11,14 +11,14 @@ test('keeps alphanumerics and dashes unchanged', () => {
 });
 
 test('short path returned as-is (under 200 chars)', () => {
-  const p = '/Users/zakhar/Projects/wootonpad';
+  const p = '/Users/demo/Projects/wootonpad';
   const result = encodeProjectPath(p);
   assert.ok(result.length <= 200);
   assert.ok(!result.includes('/'));
 });
 
 test('long path is truncated to 200 chars + dash + hash', () => {
-  const p = '/Users/zakhar/' + 'a'.repeat(300);
+  const p = '/Users/demo/' + 'a'.repeat(300);
   const result = encodeProjectPath(p);
   // Format: <200 chars>-<base36 hash>
   assert.ok(result.length > 200);
@@ -29,7 +29,7 @@ test('long path is truncated to 200 chars + dash + hash', () => {
 });
 
 test('same path always produces same result (deterministic)', () => {
-  const p = '/Users/zakhar/Projects/some-project';
+  const p = '/Users/demo/Projects/some-project';
   assert.equal(encodeProjectPath(p), encodeProjectPath(p));
 });
 

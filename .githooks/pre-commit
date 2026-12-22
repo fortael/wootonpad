@@ -1,0 +1,6 @@
+#!/bin/sh
+# Personal data does not get committed: scripts/check-private.js. Turned on by
+# scripts/postinstall.js. An app started from the Dock may not have node in its
+# PATH; the same check runs in CI.
+command -v node >/dev/null 2>&1 || { echo "pre-commit: no node here, the check for personal data is left to CI" >&2; exit 0; }
+exec node scripts/check-private.js --staged
