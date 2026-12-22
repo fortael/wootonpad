@@ -11,7 +11,7 @@ Invoking this command is the user's go-ahead to commit the version bump and push
 anything else on GitHub.
 
 Publishing creates the tag `v{version}`, and the tag starts
-`.github/workflows/release.yml`, which builds Mac and Windows and attaches them
+`.github/workflows/release.yml`, which builds Mac, Windows and Linux and attaches them
 to the release. So everything the release should contain has to be on
 `origin/main` **before** the draft exists, the version bump included.
 
@@ -51,7 +51,7 @@ to the release. So everything the release should contain has to be on
 
 6. **Verify** the draft is on the releases page with the right tag, title and
    notes, and report its link. Say that publishing it creates the tag and
-   starts the Mac and Windows builds.
+   starts the Mac, Windows and Linux builds.
 
 If anything goes wrong after the push, do not undo the push: report where it
 stopped. A wrong draft is deleted from its edit page (**Discard draft**); no tag

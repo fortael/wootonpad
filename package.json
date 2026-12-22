@@ -3,6 +3,7 @@
   "version": "0.13.2",
   "private": true,
   "description": "A desktop app for browsing, searching, and managing CLI coding sessions",
+  "homepage": "https://dabbleton.github.io/wootonpad/",
   "author": "Zakhar Morozov <tinkly.quill-8p@icloud.com>",
   "main": "main.js",
   "engines": {
@@ -167,7 +168,8 @@
         "AppImage",
         "deb"
       ],
-      "category": "Development"
+      "category": "Development",
+      "maintainer": "fortael <fortael@users.noreply.github.com>"
     },
     "dmg": {
       "background": "build/dmg-background.png",

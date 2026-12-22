@@ -1,0 +1,88 @@
+name: Build (Linux)
+
+# One AppImage and one deb per architecture. Runs by itself on a pull request or
+# by hand, and then publishes nothing: the packages are left as run artifacts.
+# release.yml calls it with a tag, and then they go to that release.
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release to upload to, vMAJOR.MINOR.PATCH
+        type: string
+        required: true
+
+jobs:
+  build:
+    name: Package (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 24.04, not the 26.04 the tests run on: node-pty is compiled here, and what is
+          # compiled on a newer Ubuntu does not start on an older one. Each
+          # architecture on its own machine for the same reason.
+          - { arch: x64, runner: blacksmith-4vcpu-ubuntu-2404 }
+          - { arch: arm64, runner: blacksmith-4vcpu-ubuntu-2404-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+
+    steps:
+      - uses: useblacksmith/checkout@v1
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Same as in release.yml: the version comes from the tag, not package.json.
+      - name: Set version from tag
+        if: inputs.tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          VERSION="${TAG#v}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG' is not vMAJOR.MINOR.PATCH[-prerelease]"
+            exit 1
+          fi
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          echo "Packaging version $VERSION"
+
+      - name: Bundle assets
+        run: npm run bundle:codemirror && npm run bundle:vue
+
+      - name: Build Linux app
+        run: npx electron-builder --linux --${{ matrix.arch }} --publish never
+
+      # A native module that cannot be loaded from the asar only shows when the
+      # app starts.
+      - name: Smoke-test the packaged app
+        run: |
+          command -v xvfb-run || { sudo apt-get update -q && sudo apt-get install -yq xvfb; }
+          bash scripts/smoke-linux.sh
+
+      - name: Upload artifacts to GitHub Release
+        if: inputs.tag
+        run: gh release upload "$TAG" dist/*.AppImage dist/*.deb dist/latest-linux*.yml
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Keep the packages with the run
+        if: ${{ !inputs.tag }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: wootonpad-linux-${{ matrix.arch }}
+          path: |
+            dist/*.AppImage
+            dist/*.deb
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
