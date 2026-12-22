@@ -65,7 +65,11 @@ jobs:
       # app starts.
       - name: Smoke-test the packaged app
         run: |
-          command -v xvfb-run || { sudo apt-get update -q && sudo apt-get install -yq xvfb; }
+          # The deb brings the libraries the app needs, which the arm64 machine
+          # does not have, and shows that it installs. Sound and graphics are not
+          # among what it asks for: every desktop has them, a server does not.
+          sudo apt-get update -q
+          sudo apt-get install -yq xvfb libasound2t64 libgbm1 ./dist/*.deb
           bash scripts/smoke-linux.sh
 
       - name: Upload artifacts to GitHub Release
