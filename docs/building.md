@@ -28,7 +28,7 @@ sudo dnf install gcc-c++ make python3      # Fedora/RHEL
 ## Build
 
 ```bash
-git clone https://github.com/fortael/wootonpad.git
+git clone https://github.com/dabbleton/wootonpad.git
 cd wootonpad
 npm install
 ```

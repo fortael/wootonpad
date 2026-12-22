@@ -1360,7 +1360,7 @@ async function removeProject() {
 
 // ── Updates ───────────────────────────────────────────────────────
 function checkUpdates() { window.api.updaterCheck(); }
-function openReleasesPage() { window.api.openExternal('https://github.com/fortael/wootonpad/releases/latest'); }
+function openReleasesPage() { window.api.openExternal('https://github.com/dabbleton/wootonpad/releases/latest'); }
 
 // ── Lifecycle ─────────────────────────────────────────────────────
 onMounted(async () => {

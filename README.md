@@ -6,8 +6,8 @@
 
 <div align="center">
 
-[![Download](https://img.shields.io/github/v/release/fortael/wootonpad?label=Download&style=for-the-badge&logo=github)](https://github.com/fortael/wootonpad/releases/latest)
-[![macOS](https://img.shields.io/badge/macOS-arm64-black?style=for-the-badge&logo=apple)](https://github.com/fortael/wootonpad/releases/latest)
+[![Download](https://img.shields.io/github/v/release/dabbleton/wootonpad?label=Download&style=for-the-badge&logo=github)](https://github.com/dabbleton/wootonpad/releases/latest)
+[![macOS](https://img.shields.io/badge/macOS-arm64-black?style=for-the-badge&logo=apple)](https://github.com/dabbleton/wootonpad/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-orange?style=for-the-badge)](LICENSE)
 
 </div>
@@ -22,7 +22,7 @@ Wooton Pad is a desktop app that gives you a unified view of all your Claude Cod
 
 <div align="center">
 
-**[Live Demo](https://fortael.github.io/wootonpad/)**
+**[Live Demo](https://dabbleton.github.io/wootonpad/)**
 
 </div>
 
@@ -57,7 +57,7 @@ Wooton Pad is a desktop app that gives you a unified view of all your Claude Cod
 
 Grab the latest macOS build (Apple Silicon) from the releases page:
 
-**[Download Wooton Pad](https://github.com/fortael/wootonpad/releases/latest)**
+**[Download Wooton Pad](https://github.com/dabbleton/wootonpad/releases/latest)**
 
 #### macOS security warning
 
@@ -72,7 +72,7 @@ Then open the app normally.
 ### Build from source
 
 ```bash
-git clone https://github.com/fortael/wootonpad.git
+git clone https://github.com/dabbleton/wootonpad.git
 cd wootonpad
 npm install
 npm start        # run in dev mode

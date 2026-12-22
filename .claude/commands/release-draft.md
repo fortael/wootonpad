@@ -44,7 +44,7 @@ to the release. So everything the release should contain has to be on
    - With `gh` (if `command -v gh` finds it and `gh auth status` passes):
      `gh release create v{version} --draft --target main --title v{version} --notes-file {notes}`
    - Without it, in the built-in browser at
-     `https://github.com/fortael/wootonpad/releases/new`: if a sign-in page
+     `https://github.com/dabbleton/wootonpad/releases/new`: if a sign-in page
      comes up, ask the user to sign in and wait. Tag → type `v{version}` →
      **Create new tag**; Target `main`; title `v{version}`; paste the notes into
      the description; **Save draft**. Never press **Publish release**.

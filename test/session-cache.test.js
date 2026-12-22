@@ -8,7 +8,7 @@ const { encodeProjectPath } = require('../encode-project-path');
 
 /** Two accounts with sessions in one shared project, and a group each. */
 function world(t) {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wooton-cache-')));
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'wooton-cache-')));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const project = path.join(home, 'app');
   const write = (account, cwd, id) => {
