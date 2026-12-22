@@ -1,6 +1,6 @@
 {
   "name": "wootonpad",
-  "version": "0.13.1",
+  "version": "0.13.2",
   "private": true,
   "description": "A desktop app for browsing, searching, and managing CLI coding sessions",
   "author": "Zakhar Morozov <tinkly.quill-8p@icloud.com>",
