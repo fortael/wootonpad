@@ -14,7 +14,7 @@ on:
 jobs:
   test:
     name: Unit tests
-    runs-on: windows-latest
+    runs-on: blacksmith-4vcpu-windows-2025
     # Same cap as the Linux suite, with room for the slower npm ci on Windows.
     # Windows minutes bill at twice the Linux rate, so a hang here is expensive.
     timeout-minutes: 15
@@ -35,7 +35,7 @@ jobs:
 
   build:
     name: Package installer
-    runs-on: windows-latest
+    runs-on: blacksmith-4vcpu-windows-2025
     # Packaging plus the 30 s smoke test runs in well under ten minutes; this is
     # the backstop for a step that never returns.
     timeout-minutes: 30
