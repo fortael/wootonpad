@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 
 const {
-  isPlanCall, isPlanToolSearch, isPlanResult, stripPlanCalls, createPlan, foldEntry,
+  isPlanCall, isPlanResult, stripPlanCalls, createPlan, foldEntry,
   planFromEntries, planCards, stepEntries, serializePlan, deserializePlan,
 } = require('../session-plan');
 const { readSessionPlan, readPlanStep, readPlanShots } = require('../transcript-window');
@@ -185,13 +185,13 @@ test('serialized plans round-trip, pending calls included', () => {
   assert.equal(back.steps[0].id, '1');
 });
 
-test('plan calls, plan-only ToolSearch and plan results are recognised', () => {
-  assert.ok(isPlanCall('TaskCreate', {}));
-  assert.ok(isPlanCall('TodoWrite', {}));
-  assert.ok(!isPlanCall('Bash', {}));
-  assert.ok(isPlanToolSearch('ToolSearch', { query: 'select:TaskCreate,TaskUpdate' }));
-  assert.ok(!isPlanToolSearch('ToolSearch', { query: 'select:TaskCreate,WebFetch' }));
-  assert.ok(!isPlanToolSearch('ToolSearch', { query: 'task tracking' }));
+test('plan calls, tool searches and their results are recognised', () => {
+  assert.ok(isPlanCall('TaskCreate'));
+  assert.ok(isPlanCall('TodoWrite'));
+  assert.ok(!isPlanCall('Bash'));
+  assert.ok(isPlanCall('ToolSearch'));
+  assert.ok(isPlanResult({ matches: ['WebFetch'], query: 'select:WebFetch', total_deferred_tools: 176 }));
+  assert.ok(!isPlanResult({ matches: ['a.js'] }));
   assert.ok(isPlanResult({ task: { id: '1', subject: 'A' } }));
   assert.ok(isPlanResult({ success: true, taskId: '1', updatedFields: ['status'] }));
   assert.ok(isPlanResult({ oldTodos: [], newTodos: [] }));
@@ -240,7 +240,7 @@ test('stripPlanCalls takes out plan calls and their answers, nothing else', () =
     message: { content: [
       { type: 'text', text: 'Planning' },
       { type: 'tool_use', id: 'c1', name: 'TaskCreate', input: { subject: 'A' } },
-      { type: 'tool_use', id: 's1', name: 'ToolSearch', input: { query: 'select:TaskCreate' } },
+      { type: 'tool_use', id: 's1', name: 'ToolSearch', input: { query: 'select:mcp__wooton__list_todos' } },
       { type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'ls' } },
     ] },
   };
@@ -304,7 +304,7 @@ test('the desktop app\'s plan moves by step numbers and ends with the turn', () 
 });
 
 test('its calls and their answers are left out of the chat', () => {
-  assert.ok(isPlanCall(PLAN, {}));
+  assert.ok(isPlanCall(PLAN));
   const orphan = answer('x', [{ type: 'text', text: 'Plan updated: step 2 of 3 is in progress.' }]);
   assert.deepEqual(stripPlanCalls(orphan, new Set()).message.content, []);
   const other = answer('y', [{ type: 'text', text: 'Planned work' }]);

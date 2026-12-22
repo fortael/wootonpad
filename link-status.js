@@ -1,11 +1,11 @@
 // How the work behind a saved link stands: a task's status, a merge request's
 // state, what either is called, and which task it is a part of.
 //
-// Jira is not asked — the app has no way in. A session's agent is: whatever it
-// reads there through an MCP server passes the PostToolUse hook, and the answer
-// carries the status. So a task's status is as old as the last time somebody
-// looked, and is kept with the time. Requests are read the same way, from any
-// tool that prints them, and from the GitLab API as well when there is a token.
+// Whatever a session's agent reads in Jira through an MCP server passes the
+// PostToolUse hook, and the answer carries the status; requests are read the
+// same way, from any tool that prints them. The app also asks by itself, when it
+// has a way in: link-refresh.js. A status is as old as the last time either
+// looked, and is kept with the time.
 //
 // Kept by what the link is of (`statusId`), not by link: a task saved in two
 // trees has one status. A title and a parent are kept past the status they came
@@ -72,6 +72,14 @@ function requestState({ state, draft = false, merged = false }) {
   return '';
 }
 
+/** Which branch goes into which, as GitLab, gh and GitHub's API each call them. */
+function branchesOf(node) {
+  const name = (...all) => all.find(b => typeof b === 'string' && b.trim())?.trim().slice(0, 200);
+  const from = name(node.source_branch, node.headRefName, node.head?.ref);
+  const into = name(node.target_branch, node.baseRefName, node.base?.ref);
+  return from && into ? { from, into } : {};
+}
+
 function requestFrom(node) {
   const url = [node.web_url, node.html_url, node.url].find(u => typeof u === 'string' && describeLink(u).kind === 'request');
   if (!url || typeof node.state !== 'string') return null;
@@ -80,7 +88,7 @@ function requestFrom(node) {
     draft: !!(node.draft || node.isDraft || node.work_in_progress),
     merged: !!(node.merged === true || node.merged_at || node.mergedAt || node.pull_request?.merged_at),
   });
-  return state ? { id: cleanLink(url), text: REQUEST_WORDS[state], state, ...titled(node.title) } : null;
+  return state ? { id: cleanLink(url), text: REQUEST_WORDS[state], state, ...titled(node.title), ...branchesOf(node) } : null;
 }
 
 /** Every string in an answer, and every object: JSON inside a string counts. */
@@ -112,7 +120,7 @@ function requestFromText(text) {
 /**
  * What a tool's answer says about tasks and requests.
  *
- * @returns {{ found: { id: string, text?: string, state?: string, title?: string, parent?: string }[], stale: string[] }}
+ * @returns {{ found: { id: string, text?: string, state?: string, title?: string, parent?: string, from?: string, into?: string }[], stale: string[] }}
  *   `stale` is a task that was just moved, by an answer that does not say where
  */
 function statusesIn({ tool_name: tool = '', tool_input: input, tool_response: response } = {}) {
@@ -181,6 +189,55 @@ function stackRows(rows, parentOf) {
 }
 
 /**
+ * The saved links in the order that puts one of them a step up (-1) or down (1)
+ * among its neighbours, or null when it cannot go there. A task takes the ones
+ * under it along. One named by the tree's label is not saved, so it stays where
+ * it is, and so does whatever shares a stack with it.
+ *
+ * @param {{ row: { kind: string, url: string, saved?: boolean }, depth: number }[][]} stacks  stackRows'
+ * @returns {string[]|null} addresses
+ */
+function moveRow(stacks, url, step) {
+  const flat = stacks.flat();
+  const at = flat.findIndex(({ row }) => row.saved && row.url === url);
+  if (at < 0) return null;
+  const { depth, row } = flat[at];
+  const endOf = (i) => {
+    let end = i + 1;
+    while (end < flat.length && flat[end].depth > flat[i].depth) end++;
+    return end;
+  };
+  let other = endOf(at);
+  if (step < 0) for (other = at - 1; other >= 0 && flat[other].depth > depth;) other--;
+  const near = flat[other];
+  if (!near || near.depth !== depth || (near.row.kind === 'task') !== (row.kind === 'task')) return null;
+  const [first, second] = [Math.min(at, other), Math.max(at, other)];
+  const end = endOf(second);
+  if (flat.slice(first, end).some(one => !one.row.saved)) return null;
+  return [...flat.slice(0, first), ...flat.slice(second, end), ...flat.slice(first, second), ...flat.slice(end)]
+    .filter(one => one.row.saved).map(one => one.row.url);
+}
+
+/**
+ * The two that speak for a tree beside its name: the task furthest down, of
+ * equals the last, and the first request. Either may have no status yet.
+ *
+ * @param {object[]} rows  workRows'
+ * @param {Record<string, object>} statuses
+ */
+function headline(rows, statuses) {
+  let task = null;
+  for (const one of stackRows(rows, key => statuses[key]?.parent).flat()) {
+    if (one.row.kind === 'task' && (!task || one.depth >= task.depth)) task = one;
+  }
+  const request = rows.find(r => r.kind === 'request');
+  return [task?.row, request].filter(Boolean).map(row => ({ row, status: statuses[rowStatusId(row)] || null }));
+}
+
+/** What the status of a row is kept under: a task's may have no address. */
+const rowStatusId = row => (row.kind === 'task' ? row.label : statusId(row.url));
+
+/**
  * Where the GitLab API answers for a request, or '' when it is not on the
  * user's own GitLab. An agent can save any link, and the token goes with the
  * question: it is only ever sent to the address in Settings, or gitlab.com.
@@ -206,4 +263,6 @@ async function readGitlab(url, where, { token, fetch }) {
   return one && { ...one, id: statusId(url) };
 }
 
-module.exports = { taskState, statusId, statusesIn, mergeStatuses, stackRows, gitlabApiUrl, readGitlab };
+module.exports = {
+  taskState, taskFrom, requestFrom, statusId, rowStatusId, statusesIn, mergeStatuses, stackRows, moveRow, headline, gitlabApiUrl, readGitlab,
+};

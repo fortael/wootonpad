@@ -112,6 +112,7 @@ contextBridge.exposeInMainWorld('api', {
   // MCP servers and plugins configured in that account's Claude home.
   // checkAccountMcp takes an inventory id, never a command: what runs is read
   // back from the account's own files in the main process.
+  kibanaServers: () => ipcRenderer.invoke('kibana-servers'),
   getAccountMcp: (id) => ipcRenderer.invoke('get-account-mcp', id),
   checkAccountMcp: (id, serverId) => ipcRenderer.invoke('check-account-mcp', id, serverId),
   addAccountMcp: (id, definition) => ipcRenderer.invoke('add-account-mcp', id, definition),

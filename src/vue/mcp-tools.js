@@ -27,7 +27,8 @@ export function parseMcpName(name) {
 //
 // Matched on the server's name, which is whatever it was added as: `slack`,
 // `claude_ai_Slack`, `plugin_engineering_slack`. First match wins. The glyphs
-// are the app's own line icons, not the companies' marks.
+// are the app's own line icons, not the companies' marks. Exported, like VERBS,
+// for the landing page, which can add ones still being designed.
 
 const IDES = {
   goland: 'GoLand', phpstorm: 'PhpStorm', webstorm: 'WebStorm', pycharm: 'PyCharm', rider: 'Rider',
@@ -37,7 +38,7 @@ const IDES = {
 const IDE_RE = new RegExp(`(?:^|[^a-z])(${Object.keys(IDES).join('|')})(?:$|[^a-z])`, 'i');
 const CONFLUENCE_RE = /confluence|page|space|cql|footer|inline/i;
 
-const SERVICES = [
+export const SERVICES = [
   { id: 'slack', match: /slack/i, label: 'Slack', icon: 'hash', color: '#b0549f' },
   { id: 'gmail', match: /gmail/i, label: 'Gmail', icon: 'mail', color: '#d9564a' },
   { id: 'calendar', match: /calendar|gcal/i, label: 'Google Calendar', icon: 'calendar-days', color: '#4a86e8' },
@@ -60,6 +61,18 @@ const SERVICES = [
   { id: 'figma', match: /figma/i, label: 'Figma', icon: 'pen-tool', color: '#d9694f' },
   { id: 'sentry', match: /sentry/i, label: 'Sentry', icon: 'bug', color: '#8365c0' },
   { id: 'asana', match: /asana/i, label: 'Asana', icon: 'list-todo', color: '#de6f78' },
+  { id: 'database', match: /supabase|postgres|(^|[^a-z])neon([^a-z]|$)|mysql|sqlite|bigquery|snowflake|clickhouse/i, label: (_tool, server) => (/supabase/i.test(server) ? 'Supabase' : 'Database'), icon: 'database', color: '#2f9e78' },
+  { id: 'browser', match: /playwright|chrome.?devtools|puppeteer/i, label: 'Browser', icon: 'globe', color: '#4f8fc9' },
+  { id: 'vercel', match: /vercel/i, label: 'Vercel', icon: 'rocket', color: '#7d8590' },
+  { id: 'datadog', match: /datadog/i, label: 'Datadog', icon: 'gauge', color: '#8a63c9' },
+  { id: 'pagerduty', match: /pagerduty/i, label: 'PagerDuty', icon: 'triangle-alert', color: '#2fa36b' },
+  // Kibana's own server and the older ones for Elasticsearch alone.
+  { id: 'elastic', match: /elastic|kibana|opensearch/i, label: (_tool, server) => (/kibana/i.test(server) ? 'Kibana' : 'Elastic'), icon: 'search', color: '#1f9fb0' },
+  {
+    id: 'grafana', match: /grafana|prometheus|(^|[^a-z])loki([^a-z]|$)/i, icon: 'chart-no-axes-column', color: '#d98324',
+    label: (tool, server) => (/loki/i.test(tool + server) ? 'Loki' : /prometheus/i.test(tool + server) ? 'Prometheus' : 'Grafana'),
+  },
+  { id: 'context7', match: /context7/i, label: 'Context7', icon: 'book-open', color: '#3aa58f' },
 ];
 
 function serviceOf({ server, tool }) {
@@ -109,7 +122,7 @@ const READS = new Set([
 ]);
 
 /** Where the name alone reads badly. By service, then by tool. */
-const VERBS = {
+export const VERBS = {
   slack: {
     slack_read_channel: 'Read channel', slack_read_thread: 'Read thread', slack_read_canvas: 'Read canvas',
     slack_search_public: 'Searched messages', slack_search_public_and_private: 'Searched messages',
@@ -140,6 +153,27 @@ const VERBS = {
     search_file: 'Searched files', search_regex: 'Searched by pattern', git_status: 'Checked git',
     execute_tool: 'Ran a tool', reformat_file: 'Reformatted file',
   },
+  github: { pull_request_read: 'Read pull request', issue_read: 'Read issue' },
+  notion: { 'notion-search': 'Searched pages', 'notion-fetch': 'Read page' },
+  sentry: { search_issues: 'Searched issues', find_issues: 'Searched issues', get_issue_details: 'Read issue' },
+  database: { execute_sql: 'Ran SQL' },
+  browser: {
+    browser_navigate: 'Opened page', browser_take_screenshot: 'Took a screenshot', browser_click: 'Clicked',
+    browser_type: 'Typed', browser_snapshot: 'Read page', browser_evaluate: 'Ran a script',
+    browser_console_messages: 'Read console', navigate_page: 'Opened page', take_screenshot: 'Took a screenshot',
+  },
+  context7: { 'query-docs': 'Searched docs', 'get-library-docs': 'Searched docs', 'resolve-library-id': 'Looked up a library' },
+  elastic: {
+    platform_core_search: 'Searched records', platform_core_execute_esql: 'Ran ES|QL',
+    platform_core_generate_esql: 'Wrote ES|QL', platform_core_get_document_by_id: 'Read document',
+    platform_core_list_indices: 'Listed indices', platform_core_index_explorer: 'Looked for indices',
+    platform_core_get_index_mapping: 'Read index fields',
+  },
+  grafana: {
+    query_loki_logs: 'Searched logs', query_prometheus: 'Ran a query', query_prometheus_histogram: 'Ran a query',
+    alerting_manage_rules: 'Alert rules',
+  },
+  datadog: { search_datadog_monitors: 'Searched monitors', get_datadog_metric: 'Read metric', search_datadog_logs: 'Searched logs' },
 };
 
 /** A tool's name as lower-case words, without the service's own name in it. */
@@ -172,7 +206,7 @@ const NAMES = [
 ];
 const WORDS = [
   'jql', 'cql', 'query', 'q', 'searchText', 'search_text', 'regexPattern', 'regex', 'pattern', 'nameKeyword',
-  'symbolName', 'symbol_name', 'command', 'sql', 'subject', 'summary', 'title', 'name', 'newName', 'message', 'text',
+  'symbolName', 'symbol_name', 'command', 'sql', 'logql', 'expr', 'subject', 'summary', 'title', 'name', 'newName', 'message', 'text',
   'body', 'commentBody', 'comment',
 ];
 

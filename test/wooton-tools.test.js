@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   isWootonTool, wootonToolName, describeWootonCall, summarizeWootonResult, wootonResultText,
+  wootonList, foundNothing, aboutProject, saysOnlyDone,
 } = require('../src/vue/wooton-tools.js');
 const { LUCIDE } = require('../src/vue/lucide-icons.js');
 
@@ -87,7 +88,7 @@ test('a list of sessions names its scope and its window', () => {
   const detail = (input) => describeWootonCall('mcp__wooton__list_sessions', input).detail;
   assert.equal(detail({ scope: 'active', activeWithinSeconds: 600 }), 'active · last 10 min');
   assert.equal(detail({ scope: 'groups' }), 'group sessions');
-  assert.equal(detail({ activeWithinSeconds: 7200, limit: 50 }), 'last 2 h · up to 50');
+  assert.equal(detail({ activeWithinSeconds: 7200, limit: 50 }), 'last 2 h');
   assert.equal(detail({}), '');
 });
 
@@ -227,4 +228,108 @@ test('an empty result has nothing in it', () => {
     lines: 0, sessions: [], projects: [], headline: '', titles: {}, isError: false,
   });
   assert.equal(summarizeWootonResult(undefined).lines, 0);
+});
+
+// ── Lists ─────────────────────────────────────────────────────────
+
+test('sessions are read into rows, with a column only for what differs', () => {
+  const list = wootonList('search_sessions', [
+    `@session:${UUID} — "Fix "the" login" · api · 4m ago · requires_action · 31 msgs · starred · account "Work" · matched: login, sign in`,
+    '  … ...the login page',
+    `@session:${OTHER} — "Post" · blog · 2d ago · idle · 1 msgs · archived · account "Work"`,
+    '… and 3 more',
+  ].join('\n'));
+  assert.deepEqual(list.columns, ['project', 'messages', 'time']);
+  assert.equal(list.more, 'and 3 more');
+  const [first, second] = list.rows;
+  assert.equal(first.title, 'Fix "the" login');
+  assert.equal(first.state, 'waiting');
+  assert.deepEqual(first.marks, ['login', 'sign in']);
+  assert.deepEqual(first.notes, ['starred']);
+  assert.equal(first.snippet, 'the login page');
+  assert.deepEqual(first.cells, { project: 'api', messages: '31 messages', time: '4m ago' });
+  assert.equal(second.archived, true);
+  assert.equal(second.cells.messages, '1 message');
+});
+
+test('trees have their sessions under them', () => {
+  const { rows, columns } = wootonList('list_worktrees', [
+    '@project:/p/shop — main · branch main',
+    '@project:/p/shop-1 — linked · branch fix/a · label "Discount · code"',
+    `  @session:${UUID} — "Fix it" · shop-1 · just now · running · 3 msgs`,
+  ].join('\n'));
+  assert.deepEqual(rows.map(r => [r.title, r.nested, r.branch]), [['shop', false, 'main'], ['shop-1', false, 'fix/a'], ['Fix it', true, undefined]]);
+  assert.deepEqual(rows[0].notes, ['main tree']);
+  assert.deepEqual(rows[1].notes, ['Discount · code']);
+  assert.deepEqual(columns, ['messages', 'time']);
+});
+
+test('projects count what is not pushed; a running session says its last words', () => {
+  const { rows, columns } = wootonList('unpushed_work', '@project:/p/my shop — my shop · branch main · 4 changed · 1 unpushed');
+  assert.equal(rows[0].path, '/p/my shop');
+  assert.deepEqual(columns, ['changed', 'unpushed']);
+  const running = wootonList('peek_active_sessions', `@session:${UUID} — "Fix" · api · running\n  user · 6m ago: Go\n  assistant · 1m ago: Done: all of it`);
+  assert.equal(running.rows[0].snippet, 'Claude: Done: all of it');
+});
+
+test('what is not a list is left as it is, and an empty one is known', () => {
+  assert.equal(wootonList('git_status', '@project:/p/shop — branch main · 1 changed\n  M a.js'), null);
+  assert.equal(wootonList('list_sessions', 'No sessions match.'), null);
+  assert.equal(foundNothing('list_sessions', 'No sessions match.'), true);
+  assert.equal(foundNothing('list_todos', 'No TODO notes.'), false);
+});
+
+// The server and the card are two halves of one format: what it writes is read.
+test('the lines the server really writes are read', async () => {
+  const mcp = require('../wooton-mcp.js');
+  const session = {
+    sessionId: UUID, title: 'Fix it', projectName: 'shop', projectPath: '/p/shop', modified: Date.now() - 3600e3,
+    status: 'requires_action', messageCount: 7, archived: true, account: 'Work', group: { name: 'A · B' }, startedByBuddy: true,
+  };
+  mcp.configure({
+    listSessions: () => [session],
+    findSessions: () => ({ hits: [{ ...session, matched: ['fix'], snippet: 'we fix it' }], total: 4 }),
+    activeSessionsTail: () => [{ ...session, messages: [{ role: 'assistant', ts: Date.now(), text: 'Done.' }] }],
+    readSessions: () => ({ sessions: [{ ...session, firstPrompt: 'Go', messages: [{ role: 'user', ts: Date.now(), text: 'Thanks' }] }], total: 1 }),
+    listProjects: () => [{ projectPath: '/p/shop', name: 'My shop', sessionCount: 3, lastActivity: Date.now(), changedCount: 2, alias: 'Main' }],
+    projectsWithUnpushed: () => [{ projectPath: '/p/shop', name: 'shop', branch: 'main', unpushedCount: 2 }],
+    listGroups: () => [{ id: 'group-1', name: 'Sale', projects: ['/p/shop', '/p/api'], created: Date.now(), dir: '/g/group-1' }],
+    listWorktrees: () => ({ ok: true, trees: [{ path: '/p/shop', linked: false, branch: 'main', sessions: [session] }] }),
+  });
+  const list = async (tool, input = {}) => {
+    const res = await mcp.runTool(tool, input);
+    assert.equal(res.isError, false, res.text || res.error);
+    return wootonList(tool, res.text);
+  };
+  const [row] = (await list('list_sessions')).rows;
+  assert.deepEqual([row.title, row.state, row.archived, row.notes, row.cells], [
+    'Fix it', 'waiting', true, ['A · B', 'started by Buddy'], { messages: '7 messages', time: '1h ago' },
+  ]);
+  const found = await list('search_sessions', { terms: ['fix'] });
+  assert.deepEqual([found.rows[0].snippet, found.rows[0].marks, found.more], ['we fix it', ['fix'], 'and 3 more']);
+  assert.equal((await list('peek_active_sessions')).rows[0].snippet, 'Claude: Done.');
+  assert.equal((await list('read_sessions', { withinDays: 1 })).rows[0].snippet, 'You: Thanks');
+  const project = (await list('list_projects')).rows[0];
+  assert.deepEqual([project.title, project.notes, project.cells], ['My shop', ['Main'], { sessions: '3 sessions', time: 'just now', changed: '2 changed' }]);
+  const [group] = (await list('list_groups')).rows;
+  assert.deepEqual([group.title, group.paths, group.cells.time], ['Sale', ['/p/shop', '/p/api'], 'just now']);
+  assert.deepEqual((await list('unpushed_work')).rows[0].cells, { unpushed: '2 unpushed' });
+  assert.deepEqual((await list('list_worktrees', { projectPath: '/p/shop' })).rows.map(r => r.nested), [false, true]);
+});
+
+test('one project is what the call was about; a file is not a project', () => {
+  assert.equal(aboutProject('list_sessions', { projectPath: '/p/shop' }), '/p/shop');
+  assert.equal(aboutProject('create_group_session', { projects: ['/p/a', '/p/b'] }), '');
+  assert.equal(aboutProject('set_worktree_alias', { path: '/p/shop-1' }), '/p/shop-1');
+  assert.equal(aboutProject('open_in_app', { path: '/p/shop/a.js' }), '');
+  assert.equal(aboutProject('list_sessions', undefined), '');
+});
+
+test('an answer that only says it was done is not shown; one that says why is', () => {
+  for (const text of [`Archived @session:${UUID}.`, '@project:/p/shop is labelled "A".', `Queued for @session:${UUID}: go on`, 'Opened /p/shop in Zed', 'Archived a.md.', 'Toggled item 2 in a.md.', 'Item 1 in a.md is now due 2026-09-20 (tomorrow).', 'Group 1 now holds 2 projects:\n  @project:/p/a\n  @project:/p/b']) {
+    assert.equal(saysOnlyDone(text), true, text);
+  }
+  for (const text of ['Could not open it: no such app', 'Opened /p/a — the line was ignored', 'Created note a.md — "A"']) {
+    assert.equal(saysOnlyDone(text), false, text);
+  }
 });

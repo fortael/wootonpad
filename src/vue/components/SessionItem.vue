@@ -43,6 +43,10 @@
           <span v-else :key="displayName" class="session-title-in">{{ displayName }}</span>
         </div>
         <div v-if="subtitle" class="session-subtitle">{{ subtitle }}</div>
+        <!-- Sessions of a group share its folder the way others share a working
+             tree, and have no row over them to say what is worked on there. -->
+        <div v-if="place?.tree.alias" class="session-place" :title="place.tree.alias">{{ place.tree.alias }}</div>
+        <TreeMarks v-if="place" class="session-marks" :project="place" />
         <div class="session-meta">
           <UsageRing
             v-if="contextPct !== null"
@@ -116,6 +120,7 @@ import GroupAvatar from './GroupAvatar.vue';
 import UsageRing from './UsageRing.vue';
 import SessionMenu from './SessionMenu.vue';
 import AccountLabel from './AccountLabel.vue';
+import TreeMarks from './TreeMarks.vue';
 import { contextPercent, formatContextLabel, contextTokensFor } from '../context-window.js';
 import { sessionChurn } from '../session-churn.js';
 import { tick, fastTick } from '../time-tick.js';
@@ -177,6 +182,12 @@ const subtitle = computed(() => (pending.value
   ? sessionFirstPrompt(props.session)
   : sessionSubtitle(props.session)));
 
+
+/** The group's folder, as a tree with a label and links — session-groups.js. */
+const place = computed(() => {
+  const { group } = props.session;
+  return group?.tree ? { projectPath: group.dir, tree: group.tree } : null;
+});
 
 const timeStr = computed(() => {
   const t = window.lastActivityTime?.get(props.session.sessionId) || new Date(props.session.modified);

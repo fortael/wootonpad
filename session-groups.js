@@ -22,10 +22,14 @@
 
 const fs = require('fs');
 const path = require('path');
+const { linksToMove } = require('./work-links');
 
 const MANIFEST = 'wooton-group.json';
 const MEMORY = 'MEMORY.md';
 const GROUPS_DIRNAME = 'groups';
+/** The setting groups' labels and links are in: { [group folder]: { label, links } }. */
+const GROUP_WORK = 'groupWork';
+const LABEL_MAX = 200;
 
 // A group's path is canonical in the form the session's transcript carries,
 // which on a WSL-backed account is POSIX even on Windows. `path.join` there
@@ -284,7 +288,42 @@ function renameGroup(root, id, name, hostPath = (p) => p) {
   }
 }
 
+/**
+ * A group with its folder in the shape of a working tree (worktrees.js): the
+ * place its sessions share, with a label and links of its own. It is no git
+ * repository, so those are in the app's database.
+ *
+ * @param {object|null} group
+ * @param {Record<string, { label?: string, links?: string[] }>|null} kept  the GROUP_WORK setting
+ */
+function withTree(group, kept) {
+  if (!group) return group;
+  const { label = '', links = [] } = kept?.[comparable(group.dir)] || {};
+  return { ...group, tree: {
+    path: group.dir, name: group.name, alias: label, links,
+    icon: '', color: '', branch: '', remotes: [], gone: false, group: true,
+  } };
+}
+
+/**
+ * The GROUP_WORK setting after a change to one group: its label, and addresses
+ * added, dropped or put in another order. `null` forgets the group.
+ */
+function changeWork(kept, dir, change) {
+  const { [comparable(dir)]: now = {}, ...rest } = kept || {};
+  if (!change) return rest;
+  const { label = now.label || '', add = [], remove = [], order = [] } = change;
+  const links = [...new Set([...(now.links || []).filter(l => !remove.includes(l)), ...add])];
+  const last = linksToMove(links, order);
+  const next = {
+    label: String(label || '').replace(/\s+/g, ' ').trim().slice(0, LABEL_MAX),
+    links: [...links.filter(l => !last.includes(l)), ...last],
+  };
+  return next.label || next.links.length ? { ...rest, [comparable(dir)]: next } : rest;
+}
+
 module.exports = {
+  GROUP_WORK,
   GROUPS_DIRNAME,
   MANIFEST,
   MEMORY,
@@ -298,6 +337,8 @@ module.exports = {
   createGroup,
   setProjects,
   renameGroup,
+  withTree,
+  changeWork,
   // exported for tests
   buildClaudeMd,
 };

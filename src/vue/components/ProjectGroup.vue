@@ -2,9 +2,11 @@
   <div :class="isWorktree ? 'worktree-group' : 'project-group'" :id="folderId">
 
     <!-- One working tree of the project. -->
-    <div v-if="isWorktree" class="worktree-header" :class="{ collapsed, 'has-active-session': hasActiveSession }" :id="'ph-' + folderId" :data-tooltip="treeHint" @click.self="toggle">
+    <div v-if="isWorktree" class="worktree-header" :class="{ collapsed, 'has-active-session': hasActiveSession }" :id="'ph-' + folderId" :style="{ '--buttons': treeButtons }" :data-tooltip="treeHint" @click.self="toggle">
       <span class="worktree-branch-icon" @click.stop="toggle"><TreeGlyph :project="project" /></span>
       <TreeName ref="nameRef" class="worktree-name" :project="project" @click.stop="toggle" />
+      <!-- Over the end of the row, as on the project's header: the row does not
+           move under the pointer. -->
       <div class="worktree-actions">
         <button v-if="!project.tree?.gone" class="project-open-btn" data-tooltip="Label what is worked on here" aria-label="Label this tree" @click.stop="nameRef.edit()"><SbIcon name="pencil" :size="12" tone="muted" /></button>
         <button class="project-open-btn" data-tooltip="Open this tree" aria-label="Open this tree" @click.stop="openProject"><SbIcon name="square-arrow-out-up-right" :size="12" tone="muted" /></button>
@@ -17,13 +19,15 @@
     <!-- Grouped sessions header. Not a project: it has no page to open, no
          settings of its own and no single project to start a session in —
          the + asks which projects the new one should span instead. -->
-    <div v-else-if="project.isGroupContainer" class="project-header project-header--groups" :class="{ collapsed, 'has-active-session': hasActiveSession }" :id="'ph-' + folderId" data-tooltip="Grouped sessions" @click.self="toggle">
-      <span class="project-header-avatar project-header-avatar--groups" @click.stop="toggle"><SbIcon name="layers" :size="13" /></span>
-      <span class="project-name" @click.stop="toggle">Grouped sessions</span>
-      <span class="arrow" @click.stop="toggle"><SbIcon name="chevron-down" :size="12" /></span>
+    <div v-else-if="project.isGroupContainer" class="project-header project-header--groups" style="--buttons: 2" :class="{ collapsed, 'has-active-session': hasActiveSession }" :id="'ph-' + folderId" data-tooltip="Grouped sessions" @click.self="toggle">
+      <div class="project-header-line" @click.stop="toggle">
+        <span class="project-header-avatar project-header-avatar--groups"><SbIcon name="layers" :size="13" /></span>
+        <span class="project-name">Grouped sessions</span>
+        <span class="arrow"><SbIcon name="chevron-down" :size="12" /></span>
+      </div>
       <!-- Over the end of the name rather than beside it: hidden, they take no
-           width, so the name has the whole row; shown, the name runs on under
-           their fade. -->
+           width, so the name has the whole row; shown, the row fades out under
+           them. -->
       <div class="project-header-actions">
         <button class="project-archive-btn" data-tooltip="Archive all sessions" @click.stop="archiveAll"><SbIcon name="archive" :size="13" tone="muted" /></button>
         <button class="project-new-btn" data-tooltip="New group session" @click.stop="newGroup"><SbIcon name="plus" :size="13" tone="muted" /></button>
@@ -34,9 +38,13 @@
     <!-- The tooltip is the full path: a narrow column can leave no room for
          the name at all. -->
     <div v-else class="project-header" :class="{ collapsed, 'has-active-session': hasActiveSession }" :id="'ph-' + folderId" :data-tooltip="project.projectPath" @click.self="toggle">
-      <ProjectAvatar class="project-header-avatar" :project-path="project.projectPath" @click.stop="toggle" />
-      <span class="project-name" @click.stop="toggle">{{ shortName }}</span>
-      <span class="arrow" @click.stop="toggle"><SbIcon name="chevron-down" :size="12" /></span>
+      <div class="project-header-line" @click.stop="toggle">
+        <ProjectAvatar class="project-header-avatar" :project-path="project.projectPath" />
+        <span class="project-name">{{ shortName }}</span>
+        <span class="arrow"><SbIcon name="chevron-down" :size="12" /></span>
+        <!-- With several trees each says its own, the main one among them. -->
+        <TreeMarks v-if="!trees.length" :project="project" />
+      </div>
       <div class="project-header-actions">
       <!-- Jumps to the project view. Lives on the group header, not on the
            session rows: the target is the same for every row in the group,
@@ -138,6 +146,7 @@ import SbIcon from './SbIcon.vue';
 import { filterSessions } from '../session-filter.js';
 import { groupForks } from '../session-forks.js';
 import TreeName from './TreeName.vue';
+import TreeMarks from './TreeMarks.vue';
 import TreeGlyph from './TreeGlyph.vue';
 
 const props = defineProps({
@@ -182,6 +191,9 @@ const allSessions = computed(() => (props.trees.length ? props.trees : [props.pr
 const hasActiveSession = computed(() =>
   !!props.activeSessionId && allSessions.value.some(s => s.sessionId === props.activeSessionId)
 );
+
+/** How many buttons a tree's row has: the room they cover. */
+const treeButtons = computed(() => 2 + (props.project.tree?.gone ? 0 : 2) + (props.project.worktreeOf ? 1 : 0));
 
 const treeHint = computed(() => {
   const { tree, projectPath } = props.project;

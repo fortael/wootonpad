@@ -33,6 +33,20 @@ test('a group gets its own folder, a manifest and a CLAUDE.md naming every proje
   }
 });
 
+test('a label and links are kept by the folder of the group', () => {
+  const group = { id: 'group-1', dir: '/h/groups/group-1', name: 'Checkout', projects: ['/a', '/b'] };
+  const [one, two, three] = [1, 2, 3].map(n => `https://x.example/shop/-/merge_requests/${n}`);
+  let kept = groups.changeWork(null, group.dir, { label: '  DEV-1  Pay \n twice ' });
+  kept = groups.changeWork(kept, group.dir, { add: [one, two, one] });
+  kept = groups.changeWork(kept, group.dir, { add: [three], order: [two, one, three] });
+  kept = groups.changeWork(kept, group.dir, { remove: [three] });
+  const { tree } = groups.withTree(group, kept);
+  assert.deepEqual([tree.name, tree.alias, tree.links, tree.path, tree.group], ['Checkout', 'DEV-1 Pay twice', [two, one], group.dir, true]);
+  assert.deepEqual(groups.withTree({ ...group, dir: '/h/groups/group-2' }, kept).tree.links, []);
+  assert.deepEqual(groups.changeWork(kept, group.dir, null), {});
+  assert.deepEqual(groups.changeWork(kept, group.dir, { label: '', remove: [one, two] }), {});
+});
+
 test('MEMORY.md is asked for, not seeded', () => {
   const { home, root } = tmpRoot();
   try {

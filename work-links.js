@@ -174,6 +174,39 @@ function workOf(tree, where) {
   };
 }
 
+/**
+ * The same work as rows to show: tasks the label or the branch names, saved
+ * tasks, then everything else, each in the order it was saved in.
+ *
+ * @returns {{ kind: 'task'|'request'|'link', label: string, url: string, saved: boolean, project?: string }[]}
+ */
+function workRows(tree, where) {
+  const { tasks, links } = workOf(tree, where);
+  const saved = links.map(({ named, ...l }) => ({ ...l, saved: !named }));
+  return [
+    ...tasks.filter(t => !links.some(l => l.label === t.key)).map(t => ({ kind: 'task', label: t.key, url: t.url, saved: false })),
+    ...saved.filter(l => l.kind === 'task'),
+    ...saved.filter(l => l.kind !== 'task'),
+  ];
+}
+
+/**
+ * The links that have to be taken out and put back at the end, in turn, for
+ * `now` to come out in `wanted` order: git only ever adds a value at the end.
+ */
+function linksToMove(now, wanted) {
+  const order = wanted.filter((url, i) => now.includes(url) && wanted.indexOf(url) === i);
+  // One that is not spoken of stays ahead, where it was.
+  let from = 0;
+  let kept = 0;
+  for (; kept < order.length; kept++) {
+    const at = now.indexOf(order[kept], from);
+    if (at < 0) break;
+    from = at + 1;
+  }
+  return order.slice(kept);
+}
+
 // ── Noticing a request being opened ───────────────────────────────
 
 const OPENS_REQUEST = /\b(glab\s+mr\s+(create|new)|gh\s+pr\s+(create|new)|git\s+(-\S+\s+\S+\s+)*push)\b/;
@@ -199,5 +232,5 @@ function requestIsIn(url, remotes) {
 }
 
 module.exports = {
-  LINK_KEY, splitTasks, taskKeys, requestKeys, taskUrl, requestUrl, refUrl, isWebUrl, expandLink, describeLink, cleanLink, workOf, openedRequests, requestIsIn,
+  LINK_KEY, splitTasks, taskKeys, requestKeys, taskUrl, requestUrl, refUrl, isWebUrl, expandLink, describeLink, cleanLink, workOf, workRows, linksToMove, openedRequests, requestIsIn,
 };

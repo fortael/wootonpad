@@ -109,3 +109,13 @@ test('a payload that merely has content is not a wrapper', () => {
   const write = { type: 'create', filePath: '/a/b.js', content: 'the whole file' };
   assert.deepEqual(unwrapResult(write), { content: write, isError: false });
 });
+
+// ── How much was read ─────────────────────────────────────────────
+
+test('a read is measured without the line numbers it is given with', () => {
+  const { readSize } = require('../src/vue/message-render.js');
+  assert.deepEqual(readSize('1\tab\n2\t\n3\tд'), { lines: 3, bytes: 6 });
+  assert.deepEqual(readSize([{ type: 'text', text: '    10→ab' }]), { lines: 1, bytes: 2 });
+  assert.equal(readSize('PDF file read: /p/a.pdf'), null);
+  assert.equal(readSize([{ type: 'image', source: {} }]), null);
+});

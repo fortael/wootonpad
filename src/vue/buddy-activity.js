@@ -36,6 +36,8 @@ const DOING = {
   set_worktree_alias: 'Labelling a worktree',
   list_worktrees: 'Checking worktrees',
   work_context: 'Checking the task',
+  refresh_links: 'Updating statuses',
+  list_links: 'Looking through links',
   move_session_to_group: 'Moving a session to a group',
   send_to_session: 'Messaging a session',
   stop_session: 'Stopping a session',

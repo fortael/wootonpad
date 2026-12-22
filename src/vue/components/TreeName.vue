@@ -7,9 +7,7 @@
       <span class="sbx-treename__name">{{ treeName(project) }}</span>
       <span v-if="project.tree?.gone" class="sbx-treename__ref">removed</span>
       <span v-else-if="treeBranch(project)" class="sbx-treename__ref">{{ treeBranch(project) }}</span>
-      <span v-if="links.length" class="sbx-treename__links" :data-tooltip="linksHint" :aria-label="linksHint">
-        <SbIcon name="link" :size="10" />{{ links.length }}
-      </span>
+      <TreeMarks :project="project" />
     </span>
     <span v-if="editing" ref="editRef" class="sbx-treename__edit" @click.stop @focusout="onLeave">
       <TreeGlyphPicker :project="project" />
@@ -29,17 +27,12 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref } from 'vue';
-import SbIcon from './SbIcon.vue';
+import { nextTick, ref } from 'vue';
 import TreeGlyphPicker from './TreeGlyphPicker.vue';
 import { treeName, treeBranch } from '../worktrees.js';
-import { describeLink } from '../../../work-links.js';
+import TreeMarks from './TreeMarks.vue';
 
 const props = defineProps({ project: { type: Object, required: true } });
-
-/** Tasks and merge requests saved with the tree's branch — WorkLinks.vue lists them. */
-const links = computed(() => (props.project.tree?.links || []).map(describeLink));
-const linksHint = computed(() => `Saved links: ${links.value.map(l => l.label).join(', ')}`);
 
 const editing = ref(false);
 const text = ref('');

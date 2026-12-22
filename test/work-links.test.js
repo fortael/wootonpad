@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { splitTasks, taskKeys, requestKeys, requestUrl, refUrl, taskUrl, describeLink, cleanLink, expandLink, workOf, openedRequests, requestIsIn } = require('../work-links');
+const { splitTasks, taskKeys, requestKeys, requestUrl, refUrl, taskUrl, describeLink, cleanLink, expandLink, workOf, workRows, linksToMove, openedRequests, requestIsIn } = require('../work-links');
 
 const MR = 'https://gitlab.com/group/sub/app/-/merge_requests/42';
 
@@ -102,4 +102,17 @@ test('a request the label names is a link of the tree, unless it is saved alread
   assert.deepEqual(links.map(l => [l.label, !!l.named]), [['!3', false], ['!27', true]]);
   assert.equal(links[1].url, 'https://gitlab.com/g/a/-/merge_requests/27');
   assert.equal(workOf(tree, 'https://j.co').links.length, 2);
+});
+
+test('rows: named tasks, saved tasks, then the rest', () => {
+  const pr = 'https://github.com/o/r/pull/7';
+  const tree = { alias: 'DEV-1 Retry', branch: 'x', links: [pr, 'https://j.co/browse/DEV-2'] };
+  assert.deepEqual(workRows(tree, { base: 'j.co' }).map(r => [r.kind, r.label, r.saved]), [['task', 'DEV-1', false], ['task', 'DEV-2', true], ['request', '#7', true]]);
+});
+
+test('links are put in order by taking out as few as will do', () => {
+  assert.deepEqual(linksToMove(['a', 'b', 'c'], ['a', 'c', 'b']), ['b']);
+  assert.deepEqual(linksToMove(['a', 'b', 'c'], ['c', 'a', 'b']), ['a', 'b']);
+  assert.deepEqual(linksToMove(['a', 'b'], ['a', 'b']), []);
+  assert.deepEqual(linksToMove(['a', 'b'], ['x', 'b', 'a', 'a']), ['a'], 'only what is saved');
 });

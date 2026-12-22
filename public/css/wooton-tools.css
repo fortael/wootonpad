@@ -5,8 +5,10 @@
    calls. Each one is a card of its own in the transcript rather than a row in
    a run of tool calls: what it did, to which projects and sessions, and what
    came back. It should read as the app doing something on your behalf, not
-   as a code tool — so no monospace header and no JSON, a tinted card with an
-   accent edge whose colour says how much the act changed:
+   as a code tool — so no monospace header and no JSON, a quiet card without an
+   edge. Its colour comes from the corner, with the service's icon there, large,
+   tilted and cut by the card. For Buddy the icon is its own face
+   (buddy-face.js), and the colour says how much the act changed:
 
      read    violet  looked, changed nothing
      write   pink    started, sent, stopped, archived — recoverable
@@ -22,34 +24,24 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  isolation: isolate;
+  gap: var(--space-2);
   min-width: 0;
   /* Beats `.jsonl-tool-block`'s own margin — the card carries that class so
      the chat view can find it, not to be spaced like a row. */
   margin: 0;
-  padding: var(--space-2) var(--space-4);
-  border: var(--border-width-hairline) solid color-mix(in srgb, var(--wtool-accent) 22%, var(--border-subtle));
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--wtool-accent) 5%, transparent);
+  padding: var(--space-3) var(--space-5) var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--wtool-accent) 10%, var(--border-subtle));
+  border-radius: var(--radius-lg);
+  background:
+    radial-gradient(90% 170px at 100% 0, color-mix(in srgb, var(--wtool-accent) 17%, transparent), transparent),
+    var(--surface-card);
+  box-shadow: var(--shadow-xs);
   overflow: hidden;
 }
 
-/* The accent edge. Flush and full height, clipped by the card's own corners. */
-.sbx-wtool::before {
-  content: '';
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 3px;
-  /* The header's own gradient, top to bottom. */
-  background: linear-gradient(180deg, var(--wtool-accent), var(--chat-accent-2, #ec6fb0));
-  opacity: 0.85;
-  transition: opacity var(--duration-base) var(--ease-standard);
-}
-
-/* Still waiting on its answer: the edge is drawn at half strength. */
-.sbx-wtool.is-running::before {
-  opacity: 0.4;
-}
+/* Still waiting on its answer: the icon is half as strong. */
+.sbx-wtool.is-running .sbx-wtool__icon { opacity: 0.1; }
 
 .sbx-wtool--write {
   --wtool-accent: var(--chat-accent-2, #ec6fb0);
@@ -58,18 +50,11 @@
 /* A service outside the app, in its own colour — see mcp-tools.js. Before the
    red below, which a delete and a failure still are. */
 .sbx-wtool--service { --wtool-accent: var(--service); }
-.sbx-wtool--service::before { background: var(--wtool-accent); }
 
-/* A failed write is red, and so is a delete — the edge too, not a gradient
-   into pink. */
+/* A failed write is red, and so is a delete. */
 .sbx-wtool--danger,
 .sbx-wtool.is-error {
   --wtool-accent: var(--red-600, var(--red-500));
-}
-
-.sbx-wtool--danger::before,
-.sbx-wtool.is-error::before {
-  background: var(--wtool-accent);
 }
 
 /* An answer whose call is in the page above — dashed, like the loose result
@@ -98,7 +83,10 @@
 /* As wide as the chat's other cards — see .jsonl-toolgroup. */
 .sbx-sdk__body .jsonl-entry > .sbx-wtool {
   margin-inline: calc(-1 * var(--space-4));
-  border-radius: var(--radius-md);
+}
+
+@media (max-width: 600px) {
+  .sbx-wtool { padding-inline: var(--space-4); }
 }
 
 /* ─── Header ────────────────────────────────────────────────────── */
@@ -108,24 +96,42 @@
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
+  min-height: 22px;
   font-size: var(--text-xs);
   line-height: 1.4;
 }
 
+/* Under everything the card says: it is the background. */
 .sbx-wtool__icon {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--wtool-accent) 16%, transparent);
+  position: absolute;
+  z-index: -1;
+  top: -26px;
+  right: 52px;
+  width: 132px;
+  height: 132px;
   color: var(--wtool-accent);
+  opacity: 0.2;
+  /* Gone before the second row of a list, where the statuses are. */
+  -webkit-mask-image: linear-gradient(#000 25%, transparent 88%);
+  mask-image: linear-gradient(#000 25%, transparent 88%);
+  transform: rotate(-16deg);
+  pointer-events: none;
 }
 
 .sbx-wtool__icon .sb-icon {
   display: block;
+  width: 100%;
+  height: 100%;
+  stroke-width: 1.5;
+}
+
+/* A face is nothing without its eyes and mouth, so it is cut less. */
+.sbx-wtool__icon--buddy {
+  top: 1px;
+  width: 92px;
+  height: 92px;
+  -webkit-mask-image: linear-gradient(#000 60%, transparent);
+  mask-image: linear-gradient(#000 60%, transparent);
 }
 
 /* The auto margin puts the right-hand run at the edge when there is no
@@ -133,15 +139,15 @@
 .sbx-wtool__verb {
   flex: none;
   margin-right: auto;
-  color: var(--text-primary);
-  font-weight: var(--weight-semibold);
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
   white-space: nowrap;
 }
 
 /* Whose tool it is. Buddy's chat is nothing but Buddy's, so there it is left out. */
 .sbx-wtool__origin {
   flex: none;
-  color: var(--wtool-accent);
+  color: color-mix(in srgb, var(--wtool-accent) 82%, var(--text-primary));
   font-weight: var(--weight-semibold);
   white-space: nowrap;
 }
@@ -176,7 +182,6 @@
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
-  padding-left: calc(20px + var(--space-2));
 }
 
 .sbx-wtool__callname {
@@ -255,20 +260,16 @@
 
 @media (prefers-reduced-motion: reduce) {
   .sbx-wtool__pip { animation: none; opacity: 0.8; }
-  .sbx-wtool::before { transition: none; }
 }
 
 /* ─── Subjects: the projects and sessions it touched ────────────── */
 
-/* Indented to the verb, so the chips read as the object of the sentence the
-   header starts. 20px badge + the header's gap. */
 .sbx-wtool__subjects {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1) 6px;
   min-width: 0;
-  padding-left: calc(20px + var(--space-2));
 }
 
 /* The transcript's own mention chips, given a mark and a width limit. The
@@ -353,19 +354,19 @@
   align-items: flex-start;
   gap: var(--space-1);
   min-width: 0;
-  padding-left: calc(20px + var(--space-2));
 }
 
-.sbx-wtool__toggle {
+.sbx-wtool__toggle,
+.sbx-wtool__showcall {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  margin: 0 0 0 -2px;
-  padding: 1px 6px 1px 2px;
+  margin: 2px 0 0;
+  padding: 3px 10px 3px 6px;
   border: none;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-tertiary);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  color: var(--text-secondary);
   font: inherit;
   font-size: var(--text-2xs);
   cursor: pointer;
@@ -373,8 +374,9 @@
               color var(--duration-fast) var(--ease-standard);
 }
 
-.sbx-wtool__toggle:hover {
-  background: var(--surface-card-hover);
+.sbx-wtool__toggle:hover,
+.sbx-wtool__showcall:hover {
+  background: color-mix(in srgb, var(--text-primary) 11%, transparent);
   color: var(--text-primary);
 }
 
@@ -389,9 +391,207 @@
 }
 
 .sbx-wtool__toggle:focus-visible,
+.sbx-wtool__showcall:focus-visible,
 .sbx-wtool__more:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus-ring);
+}
+
+/* What the card says in its own way: the lines are with the call. */
+.sbx-wtool.is-told > .sbx-wtool__call { order: 2; }
+.sbx-wtool.is-told > .sbx-wtool__result { display: none; }
+.sbx-wtool.is-told > .sbx-wtool__call ~ .sbx-wtool__result { display: flex; order: 3; }
+/* Its name and prompt are the row below. */
+.sbx-wtool.has-started > .sbx-wtool__head > .sbx-wtool__detail { visibility: hidden; }
+
+/* The one thing a call was about, in the header: a name, not a badge. */
+.sbx-wtool__chip.jsonl-mention.sbx-wtool__about {
+  flex: 0 1 auto;
+  min-width: 60px;
+  padding: 0;
+  background: none;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: inherit;
+}
+.sbx-wtool__chip.sbx-wtool__about:hover { color: var(--wtool-accent); text-decoration: underline; }
+.sbx-wtool__about .jsonl-mention__id { display: none; }
+.sbx-wtool__verb:has(+ .sbx-wtool__about) { margin-right: 0; }
+.sbx-wtool__about:not(:has(+ .sbx-wtool__detail)) { margin-right: auto; }
+
+/* ─── Sessions and projects — renderWootonList in message-render.js ─── */
+
+/* One set of columns for the whole list. Gaps are the cells' own padding. */
+.sbx-wlist {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) var(--wlist-cells,);
+  min-width: 0;
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+.sbx-wlist.is-empty { display: block; color: var(--text-tertiary); }
+.sbx-wlist__row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  padding: 6px 0;
+}
+.sbx-wlist__row + .sbx-wlist__row { border-top: 1px solid color-mix(in srgb, var(--text-primary) 7%, transparent); }
+.sbx-wlist__row > .jsonl-mention__mark { width: 16px; height: 16px; margin-right: var(--space-2); }
+/* A session under its tree. */
+.sbx-wlist__row.is-nested { padding-top: 0; border-top: none; }
+.sbx-wlist__row.is-nested > .jsonl-mention__mark { visibility: hidden; }
+
+/* As tall with a pill in it as without. */
+.sbx-wlist__main { display: flex; align-items: center; gap: var(--space-2); min-width: 0; height: 20px; }
+.sbx-wlist__title.jsonl-mention {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  background: none;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: var(--weight-medium);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sbx-wlist__title.jsonl-mention:hover { color: var(--wtool-accent); text-decoration: underline; }
+:is(.is-nested, .is-quiet) > * > .sbx-wlist__title.jsonl-mention { color: var(--text-secondary); font-weight: inherit; }
+/* A group's title opens nothing. */
+.sbx-wlist__title.is-plain { overflow: hidden; color: var(--text-primary); font-weight: var(--weight-medium); text-overflow: ellipsis; white-space: nowrap; }
+.sbx-wlist__member.jsonl-mention {
+  flex: 0 1 auto;
+  min-width: 20px;
+  overflow: hidden;
+  padding: 1px 6px;
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--text-2xs);
+  font-weight: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sbx-wlist__member.jsonl-mention:hover { background: color-mix(in srgb, var(--text-primary) 11%, transparent); color: var(--text-primary); }
+.sbx-wlist__title.is-code { font-family: var(--font-mono); font-size: var(--text-2xs); font-weight: inherit; }
+.sbx-wlist__title.is-link { flex: none; color: var(--wtool-accent); font-weight: var(--weight-medium); text-decoration: none; white-space: nowrap; }
+.sbx-wlist__title.is-link:hover { text-decoration: underline; }
+.sbx-wlist__title.is-link .sb-icon { display: inline-block; margin-left: 3px; vertical-align: 0; opacity: 0.7; }
+.sbx-wlist__name { min-width: 0; overflow: hidden; color: var(--text-primary); text-overflow: ellipsis; white-space: nowrap; }
+
+/* What stands where a session has its avatar: an icon, or git's letter. */
+.sbx-wlist__icon {
+  --tone: var(--text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-right: var(--space-2);
+  color: var(--tone);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+}
+.sbx-wlist__icon.is-done { --tone: var(--status-running); }
+.sbx-wlist__icon.is-waiting { --tone: var(--orange-400); }
+.sbx-wlist__icon.is-failed { --tone: var(--status-danger); }
+
+/* An item of the note above it. */
+.sbx-wlist__row.is-item { padding-block: 1px; border-top: none; }
+/* Moved, not widened: the column is every row's. */
+.sbx-wlist__row.is-item > .sbx-wlist__icon { transform: translateX(calc(16px + var(--space-2))); }
+.sbx-wlist__row.is-item > .sbx-wlist__main { padding-left: calc(16px + var(--space-2)); }
+.sbx-wlist__row.is-item:has(+ :not(.is-item)), .sbx-wlist__row.is-item:last-child { padding-bottom: 6px; }
+.is-item > * > .sbx-wlist__title.is-plain { font-weight: inherit; }
+.is-done > * > .sbx-wlist__title.is-plain { color: var(--text-tertiary); }
+.is-item.is-done > * > .sbx-wlist__title { text-decoration: line-through; }
+.is-late > .sbx-wlist__cell.is-due { color: var(--status-danger); font-weight: var(--weight-medium); }
+
+.sbx-wlist__row.is-section { padding-bottom: 0; }
+.sbx-wlist__row.is-section + .sbx-wlist__row { border-top: none; }
+.sbx-wlist__section { grid-column: 1 / -1; color: var(--text-tertiary); font-size: var(--text-2xs); font-weight: var(--weight-semibold); }
+
+.sbx-wlist__meter {
+  flex: 1;
+  height: 6px;
+  max-width: 320px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  overflow: hidden;
+}
+.sbx-wlist__meter > span { display: block; height: 100%; border-radius: inherit; background: var(--wtool-accent); }
+.sbx-wlist__meter.is-near > span { background: var(--orange-400); }
+.sbx-wlist__meter.is-high > span { background: var(--status-danger); }
+.sbx-wlist__row:has(.sbx-wlist__meter) .sbx-wlist__title { flex: none; width: 4em; }
+
+.sbx-wlist__file {
+  grid-column: 1 / -1;
+  max-height: 420px;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: 1.6;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sbx-wlist__file.is-cut { -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
+
+/* A message is read, not scanned. */
+.sbx-wlist__snippet.is-whole { color: var(--text-secondary); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sbx-wlist__tag { flex: none; color: var(--text-tertiary); font-size: var(--text-2xs); }
+.sbx-wlist__branch {
+  min-width: 40px;
+  overflow: hidden;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sbx-wlist__note { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--text-tertiary); text-overflow: ellipsis; white-space: nowrap; }
+.sbx-wlist__cell {
+  padding-left: var(--space-5);
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+.sbx-wlist__cell:is(.is-project, .is-account) { text-align: left; }
+.sbx-wlist__snippet {
+  grid-column: 2 / -1;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sbx-wlist mark { border-radius: 2px; background: color-mix(in srgb, var(--wtool-accent) 24%, transparent); color: inherit; }
+.sbx-wlist > .sbx-wlist__all { grid-column: 1 / -1; justify-self: start; margin-top: var(--space-2); padding-left: 10px; }
+.sbx-wlist__more { grid-column: 1 / -1; padding-top: var(--space-1); color: var(--text-tertiary); font-size: var(--text-2xs); }
+
+/* Narrow, in a split window too: the mark says whose it is, the rest is in the
+   session itself. */
+@container (max-width: 480px) {
+  .sbx-wlist__cell:not(.is-time, .is-changed, .is-unpushed, .is-due, .is-progress, .is-size, .is-used) { display: none; }
+  .sbx-wlist__row { display: flex; flex-wrap: wrap; }
+  .sbx-wlist__main { flex: 1; }
+  .sbx-wlist__member.jsonl-mention { flex: none; max-width: 10ch; }
+  .sbx-wlist__member ~ .sbx-wlist__note { display: none; }
+  .sbx-wlist__snippet { flex: 0 0 100%; padding-left: calc(16px + var(--space-2)); }
 }
 
 /* ─── Jira issues — renderIssues in message-render.js ───────────── */
@@ -399,17 +599,18 @@
 .sbx-issues {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
   min-width: 0;
-  padding-left: calc(20px + var(--space-2));
   font-size: var(--text-xs);
   line-height: 1.45;
 }
 
 .sbx-issue__title {
   color: var(--text-primary);
-  font-size: var(--text-sm);
+  font-size: var(--text-md);
   font-weight: var(--weight-semibold);
+  line-height: 1.35;
+  letter-spacing: -0.1px;
   overflow-wrap: anywhere;
 }
 .sbx-issue__title .sbx-issue__key { margin-right: var(--space-2); }
@@ -434,27 +635,51 @@ a.sbx-issue__key:hover { text-decoration: underline; }
 .sbx-issue__person { flex: none; color: var(--text-secondary); font-size: var(--text-2xs); }
 .sbx-issue__label { color: var(--text-tertiary); font-size: var(--text-2xs); }
 
-/* The same colours as the status of a saved link: .sbx-work__status. */
+/* The same colours as the status of a saved link: .sbx-work__status. A dot and
+   a word, on the card's own surface so the icon behind does not show through. */
 .sbx-issue__status {
   --tone: var(--text-tertiary);
   flex: none;
-  padding: 1px 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px 2px 7px;
   border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--tone) 14%, transparent);
+  background: color-mix(in srgb, var(--tone) 14%, var(--surface-card));
   color: color-mix(in srgb, var(--tone) 80%, var(--text-primary));
   font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
   white-space: nowrap;
 }
+.sbx-issue__status::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--tone);
+}
+.sbx-issue__status.has-glyph::before { content: none; }
+.sbx-issue__status .sb-icon { flex: none; color: inherit; }
+.sbx-issue__status.is-review { --tone: var(--work-review); }
 .sbx-issue__status.is-doing { --tone: var(--blue-500); }
+.sbx-issue__status.is-open,
 .sbx-issue__status.is-done { --tone: var(--status-running); }
+.sbx-issue__status.is-merged { --tone: var(--purple-400); }
+.sbx-issue__status.is-failed,
+.sbx-issue__status.is-closed { --tone: var(--status-danger); }
 .sbx-issue__status.is-waiting { --tone: var(--orange-400); }
+
+/* The last comment on an issue, in its own words. */
+.sbx-issue__comment { padding-left: var(--space-3); border-left: 2px solid color-mix(in srgb, var(--text-primary) 14%, transparent); }
 
 .sbx-issue__text {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 5;
+  max-width: 78ch;
   overflow: hidden;
   color: var(--text-secondary);
+  line-height: 1.55;
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
@@ -474,14 +699,80 @@ a.sbx-issue__key:hover { text-decoration: underline; }
   color: var(--text-primary);
 }
 
+/* ─── Every other service — renderAnswer in message-render.js ────── */
+
+a.sbx-issue__status { text-decoration: none; }
+a.sbx-issue__status:hover { text-decoration: underline; }
+
+.sbx-answer__branches { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--space-2); }
+.sbx-answer__branches code {
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  overflow-wrap: anywhere;
+}
+
+.sbx-answer__code {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sbx-answer__table { overflow-x: auto; }
+.sbx-answer__table table { border-collapse: collapse; }
+.sbx-answer__table :is(th, td) {
+  max-width: 340px;
+  padding: 3px var(--space-6) 3px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  overflow: hidden;
+  color: var(--text-primary);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sbx-answer__table th { color: var(--text-tertiary); font-size: var(--text-2xs); font-weight: var(--weight-medium); }
+.sbx-answer__table .is-number { text-align: right; font-variant-numeric: tabular-nums; }
+
+.sbx-answer__trend { max-width: 420px; color: var(--wtool-accent); }
+.sbx-answer__trend svg { display: block; width: 100%; height: 44px; }
+.sbx-answer__bars { max-width: 420px; }
+.sbx-answer__plot { display: flex; align-items: flex-end; gap: 2px; height: 40px; border-bottom: 1px solid var(--border-default); }
+.sbx-answer__plot span { flex: 1; border-radius: 2px 2px 0 0; background: var(--wtool-accent); }
+.sbx-answer__scale { display: flex; justify-content: space-between; color: var(--text-tertiary); font-size: var(--text-2xs); }
+.sbx-answer__shot { align-self: flex-start; width: auto; max-width: min(100%, 360px); max-height: 280px; margin-top: 0; }
+
+.sbx-answer__logs {
+  display: grid;
+  grid-template-columns: auto auto auto minmax(0, 1fr);
+  gap: 3px var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+}
+.sbx-answer__when, .sbx-answer__source { color: var(--text-tertiary); white-space: nowrap; }
+.sbx-answer__source { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+.sbx-answer__level { --tone: var(--text-tertiary); color: color-mix(in srgb, var(--tone) 80%, var(--text-primary)); }
+.sbx-answer__level.is-failed { --tone: var(--status-danger); }
+.sbx-answer__level.is-waiting { --tone: var(--orange-400); }
+.sbx-answer__level.is-doing { --tone: var(--blue-500); }
+.sbx-answer__line { overflow: hidden; color: var(--text-primary); text-overflow: ellipsis; white-space: nowrap; }
+
 /* ─── Gmail, Slack and Calendar — renderLetters, renderCalendar in message-render.js ─ */
 
 .sbx-letters {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
   min-width: 0;
-  padding-left: calc(20px + var(--space-2));
   font-size: var(--text-xs);
   line-height: 1.45;
 }
@@ -491,6 +782,15 @@ a.sbx-issue__key:hover { text-decoration: underline; }
   align-items: baseline;
   gap: var(--space-2);
   min-width: 0;
+}
+
+/* Lists: a line between the rows, half way through the list's own gap. */
+.sbx-issue__row,
+.sbx-letter__row { padding: 5px 0; }
+.sbx-issue__row + .sbx-issue__row,
+.sbx-letter__row + .sbx-letter__row {
+  margin-top: calc(-1 * var(--space-2));
+  border-top: 1px solid color-mix(in srgb, var(--text-primary) 7%, transparent);
 }
 
 /* One width, so the subjects line up under each other. */
@@ -533,17 +833,14 @@ a.sbx-letter__subject:hover { color: var(--wtool-accent); text-decoration: under
 .sbx-letter__row.is-cancelled .sbx-letter__subject,
 .sbx-issue__title.is-cancelled { color: var(--text-tertiary); text-decoration: line-through; }
 
-/* The server's own lines, one per row: a list, not a document. Recessed into
-   the card with the app's backdrop, which is darker than the card in the dark
-   theme and lighter in the light one. */
+/* The server's own lines, one per row: a list, not a document. */
 .sbx-wtool__lines {
   align-self: stretch;
   max-height: 300px;
   overflow: auto;
-  padding: 6px var(--space-2);
-  border: var(--border-width-hairline) solid var(--border-subtle);
-  border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--surface-app) 55%, transparent);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
   color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
@@ -570,8 +867,7 @@ a.sbx-letter__subject:hover { color: var(--wtool-accent); text-decoration: under
 
 /* A failure is shown open and says so in its colour. */
 .sbx-wtool.is-error .sbx-wtool__lines {
-  border-color: color-mix(in srgb, var(--status-danger) 30%, transparent);
-  background: color-mix(in srgb, var(--status-danger) 7%, transparent);
+  background: color-mix(in srgb, var(--status-danger) 10%, transparent);
   color: color-mix(in srgb, var(--status-danger) 80%, var(--text-primary));
 }
 
@@ -733,6 +1029,56 @@ a.sbx-letter__subject:hover { color: var(--wtool-accent); text-decoration: under
 
 .sbx-req--wooton .sbx-req__option.is-muted .sbx-req__option-label { color: var(--text-secondary); }
 
+/* ─── One tool, several calls — joinCards in message-render.js ─────────
+   The calls' own cards, drawn flat: each header is a row, and what is under it
+   shows once the row is open. */
+.sbx-wtool__run { min-width: 0; }
+
+.sbx-wtool.is-row {
+  gap: var(--space-2);
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  overflow: visible;
+}
+.sbx-wtool.is-row + .sbx-wtool.is-row { border-top: 1px solid color-mix(in srgb, var(--text-primary) 7%, transparent); }
+.sbx-wtool.is-row > .sbx-wtool__head { padding: 5px 0; cursor: pointer; }
+.sbx-wtool.is-row.is-open { padding-bottom: var(--space-3); }
+
+/* The run's header says whose they are and what was done. */
+.is-row > .sbx-wtool__head > :is(.sbx-wtool__icon, .sbx-wtool__origin, .sbx-wtool__verb, .sbx-wtool__about, .sbx-wtool__detail),
+.is-row:not(.is-open) > :not(.sbx-wtool__head),
+.is-row:not(.is-open) > .sbx-wtool__head > .sbx-wtool__took,
+.is-row.is-done > .sbx-wtool__head > .sbx-wtool__status,
+.is-row.has-title > * > .sbx-issue__title,
+.is-row.has-title > * > .sbx-issue__meta > .sbx-issue__status:first-child { display: none; }
+
+.is-row > :not(.sbx-wtool__head) { margin-left: var(--space-4); }
+/* Its call is asked for below the answer, and comes below it. */
+.is-row > .sbx-wtool__showcall { order: 1; align-self: flex-start; padding-left: 10px; }
+.is-row > .sbx-wtool__call { order: 2; }
+
+.sbx-wtool__rowline { flex: 1; display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+.sbx-wtool__rowline > :not(.sbx-issue__key, .sbx-issue__status, .sbx-issue__label, .sbx-wtool__avatar) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sbx-wtool__rowline > .sbx-issue__label { flex: none; }
+.sbx-wtool__rowline > .sbx-wtool__avatar { align-self: center; }
+
+.is-row.is-error > .sbx-wtool__head > .sbx-wtool__status {
+  padding: 2px 9px 2px 7px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--status-danger) 14%, var(--surface-card));
+}
+.sbx-wtool__somefailed { color: var(--status-danger); }
+
 /* ─── Memory cards ──────────────────────────────────────────────────────
    A session reading or writing its memory (memory-tools.js): the same card,
    in its own colour — teal, apart from the tools' violet and pink — with a
@@ -740,9 +1086,6 @@ a.sbx-letter__subject:hover { color: var(--wtool-accent); text-decoration: under
    out and in. */
 .sbx-wtool--memory {
   --wtool-accent: #2fb8a6;
-}
-.sbx-wtool--memory::before {
-  background: linear-gradient(180deg, #2fb8a6, #4f9dff);
 }
 .theme-light .sbx-wtool--memory,
 [data-theme="light"] .sbx-wtool--memory {

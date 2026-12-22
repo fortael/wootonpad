@@ -42,24 +42,16 @@ function isPlanTool(name) {
 }
 
 /**
- * A ToolSearch that only loads the plan tools. The CLI defers them, so every
- * session's first plan is preceded by one of these — plumbing, not work.
+ * A row the chat leaves out: the plan's card already says it, or it is a
+ * ToolSearch. The CLI defers most tools, so Claude fetches their descriptions
+ * before the first use — plumbing; the calls that follow are the work.
  */
-function isPlanToolSearch(name, input) {
-  if (name !== 'ToolSearch') return false;
-  const query = typeof input?.query === 'string' ? input.query.trim() : '';
-  if (!query.startsWith('select:')) return false;
-  const names = query.slice('select:'.length).split(',').map(s => s.trim()).filter(Boolean);
-  return names.length > 0 && names.every(isPlanTool);
-}
-
-/** A row the chat leaves out because the pinned plan already says it. */
-function isPlanCall(name, input) {
-  return isPlanTool(name) || isPlanToolSearch(name, input);
+function isPlanCall(name) {
+  return isPlanTool(name) || name === 'ToolSearch';
 }
 
 /**
- * The parsed result of a plan tool, recognised without its call — a page of
+ * The parsed result of such a call, recognised without its call — a page of
  * history can hold the answer while the call is still on the page above it.
  */
 function isPlanResult(result) {
@@ -69,12 +61,12 @@ function isPlanResult(result) {
   if (result.task === null) return true;
   if (typeof result.taskId === 'string' && Array.isArray(result.updatedFields)) return true;
   if (Array.isArray(result.tasks) && result.tasks.every(t => t && 'subject' in t && 'status' in t)) return true;
-  if (Array.isArray(result.matches) && isPlanToolSearch('ToolSearch', result)) return true;
+  if (Array.isArray(result.matches) && 'total_deferred_tools' in result) return true;
   return false;
 }
 
 /**
- * The record without its plan calls and their answers. `seen` collects the ids
+ * The record without its plan calls and tool searches, and their answers. `seen` collects the ids
  * of the calls taken out, so an answer in a later record goes with them.
  * Returns the record itself when nothing was taken out; an emptied record
  * comes back with an empty `content`.
@@ -84,7 +76,7 @@ function stripPlanCalls(entry, seen) {
   if (!Array.isArray(blocks)) return entry;
   const parsed = entry.toolUseResult ?? entry.tool_use_result;
   const kept = blocks.filter((block) => {
-    if (block?.type === 'tool_use' && isPlanCall(block.name, block.input)) {
+    if (block?.type === 'tool_use' && isPlanCall(block.name)) {
       if (block.id) seen?.add(block.id);
       return false;
     }
@@ -410,7 +402,6 @@ function deserializePlan(data) {
 
 module.exports = {
   isPlanTool,
-  isPlanToolSearch,
   isPlanCall,
   isPlanResult,
   stripPlanCalls,

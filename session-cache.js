@@ -250,12 +250,13 @@ function readProjectsSnapshot() {
   // is already doing a full table scan of the cache.
   const dirs = [];
   const groupRoots = [];
+  const groupWork = getSetting(sessionGroups.GROUP_WORK);
   for (const { projectsDir, groupsRoot, hostPath } of accounts) {
     for (const name of projectFolders(projectsDir)) dirs.push({ name, projectsDir });
     if (!groupsRoot) continue;
     groupRoots.push({
       root: groupsRoot,
-      groups: new Map(sessionGroups.listGroups(groupsRoot, hostPath).map(g => [g.id, g])),
+      groups: new Map(sessionGroups.listGroups(groupsRoot, hostPath).map(g => [g.id, sessionGroups.withTree(g, groupWork)])),
     });
   }
 

@@ -14,5 +14,5 @@ const props = defineProps({
 });
 
 const color = computed(() => props.project.tree?.color || '');
-const name = computed(() => props.project.tree?.icon || (props.project.worktreeOf ? 'git-branch' : 'folder'));
+const name = computed(() => props.project.tree?.icon || (props.project.tree?.group ? 'layers' : props.project.worktreeOf ? 'git-branch' : 'folder'));
 </script>

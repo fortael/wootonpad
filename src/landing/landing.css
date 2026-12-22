@@ -12,6 +12,8 @@ html, body {
   height: auto !important;
   overflow: auto !important;
 }
+/* One scroller, the page: with two, nothing sticks to the top of it. */
+body { overflow: visible !important; }
 
 /* The landing app root fills the page */
 #landing-app {
@@ -976,6 +978,9 @@ html, body {
   margin: 0;
 }
 
+.lp-install-note a { color: inherit; }
+.lp-install-note a:hover { color: var(--text-primary); }
+
 .lp-install-prereq {
   text-align: center;
   margin-top: var(--space-7);
@@ -1098,4 +1103,124 @@ html, body {
    needs the height it would have had. */
 .lp-app-window #project-viewer .pv-root {
   min-height: 0;
+}
+
+/* ── Page tabs ───────────────────────────────────────────── */
+.lp-tabs {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-1);
+  width: fit-content;
+  max-width: calc(100% - 2 * var(--space-4));
+  margin: 0 auto var(--space-8);
+  padding: var(--space-1);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--surface-card) 70%, transparent);
+}
+.lp-tabs a {
+  padding: 7px var(--space-5);
+  border-radius: var(--radius-full);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  text-align: center;
+  text-decoration: none;
+}
+.lp-tabs a:hover { color: var(--text-primary); }
+.lp-tabs a[aria-current='page'] { background: var(--orange-500); color: var(--text-on-accent); }
+
+/* ── Styled MCP responses — McpShowcase.vue ──────────────────
+   The cards are styled by the app's own files; this is only the page
+   around them. */
+.lp-mcp { padding-bottom: var(--lp-section-pad); }
+
+.lp-mcp__layout {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: var(--space-8);
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+.lp-mcp__nav {
+  position: sticky;
+  top: var(--space-6);
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: calc(100vh - 2 * var(--space-6));
+  overflow-y: auto;
+}
+.lp-mcp__nav h3 {
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-1);
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+}
+.lp-mcp__nav a + h3 { margin-top: var(--space-4); }
+.lp-mcp__nav a {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 7px var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+.lp-mcp__nav a:hover { background: var(--surface-card-hover); color: var(--text-primary); }
+.lp-mcp__nav .sb-icon,
+.lp-mcp__service h3 > .sb-icon { flex: none; color: var(--service); }
+
+.lp-mcp__list { display: flex; flex-direction: column; gap: var(--space-9); min-width: 0; }
+
+.lp-mcp__service { scroll-margin-top: var(--space-6); }
+.lp-mcp__service h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+  color: var(--lp-heading);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+}
+.lp-mcp__service > p {
+  max-width: 84ch;
+  margin: 0 0 var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
+}
+.lp-mcp__draft {
+  flex: none;
+  padding: 2px 9px;
+  border: 1px dashed color-mix(in srgb, var(--service) 60%, transparent);
+  border-radius: var(--radius-full);
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+}
+
+.lp-mcp__chat {
+  /* In the app it fills the pane it is laid over. */
+  position: relative;
+  inset: auto;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg, 14px);
+  background: var(--surface-app);
+  overflow: hidden;
+}
+/* No header over it to fade under. */
+.lp-mcp__chat::before, .lp-mcp__chat::after { display: none; }
+/* No composer under it, and it is as tall as what is in it. */
+.lp-mcp__chat .sbx-sdk__body { overflow: visible; padding: var(--space-4) var(--space-7) var(--space-6); }
+
+@media (max-width: 860px) {
+  .lp-mcp__layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-6); }
+  .lp-mcp__nav { position: static; flex-flow: row wrap; max-height: none; }
+  .lp-mcp__nav h3 { flex: 0 0 100%; }
+  .lp-mcp__chat .sbx-sdk__body { padding-inline: var(--space-5); }
 }
