@@ -142,7 +142,9 @@ test('links saved with a branch are read from git, in every tree, and follow the
   assert.deepEqual(trees.treeAt(beside).links, [url, 'https://j.co/browse/DEV-1']);
   assert.deepEqual(trees.treeAt(beside).remotes, ['git@gitlab.com:g/a.git']);
   assert.deepEqual(trees.treeAt(main).links, []);
-  git('branch', '-m', 'feature/one', 'odd"name');
+  // A quote has to be escaped in the config section name; Windows cannot hold
+  // one in the ref's file name, so there the rename alone is what is checked.
+  git('branch', '-m', 'feature/one', process.platform === 'win32' ? 'odd-name' : 'odd"name');
   trees.forget();
   assert.equal(trees.treeAt(beside).links.length, 2);
 });
