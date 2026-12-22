@@ -9,9 +9,10 @@
 
 import {
   renderJsonlEntry, mergeLocalCommandEntries, groupOfEntry,
-  adoptOrphanResults, refreshDayMarkers, refreshStamps,
+  adoptOrphanResults, joinCardRuns, refreshDayMarkers, refreshStamps,
 } from './message-render.js';
 import { unqueued } from './agent-message.js';
+import { patchOf } from './edit-diff.js';
 import { stripPlanCalls } from '../../session-plan.js';
 
 /**
@@ -44,6 +45,8 @@ export function paintRecords(records, { toolNames = new Map(), planCallIds = nul
         results.set(block.tool_use_id, {
           content: block.content || block.output || '',
           isError: block.is_error === true,
+          // One per record, so it is this answer's.
+          patch: patchOf(entry.toolUseResult),
         });
         if (entry.timestamp) toolTimes.set(block.tool_use_id, entry.timestamp);
       }
@@ -65,6 +68,7 @@ export function paintRecords(records, { toolNames = new Map(), planCallIds = nul
     }
     frag.appendChild(el);
   }
+  joinCardRuns(frag);
   return frag;
 }
 

@@ -57,6 +57,7 @@
                 <span class="project-item-name">{{ projectName(project) }}</span>
                 <span v-if="projectInfo[project.projectPath]?.unpushedCount ?? project.unpushedCount" class="project-unpushed-badge">{{ projectInfo[project.projectPath]?.unpushedCount ?? project.unpushedCount }}</span>
                 <span v-if="loadingPaths.has(project.projectPath)" class="project-syncing-dot"></span>
+                <TreeMarks :project="project" />
               </div>
               <div class="session-subtitle" :title="project.projectPath">{{ project.projectPath }}</div>
               <div class="session-meta">{{ baseMeta(project) }}</div>
@@ -127,39 +128,43 @@
           :title="[tree.projectPath, tree.tree?.branch].filter(Boolean).join(' · ')"
           @click="openProject(tree)"
         >
-          <TreeGlyph :project="tree" />
-          <TreeName :ref="el => holdName(tree, el)" :project="tree" />
-          <span class="project-tree__spacer"></span>
-          <ChangeCounts v-if="!tree.hidden" :info="projectInfo[tree.projectPath]" say-clean />
-          <button
-            type="button"
-            class="project-tree__new"
-            :class="{ 'is-shown': tree.hidden }"
-            :data-tooltip="tree.hidden ? 'Hidden from sessions — bring it back' : 'Hide from sessions'"
-            :aria-label="tree.hidden ? 'Bring this tree back' : 'Hide this tree from sessions'"
-            @click.stop="callbacks.setTreeHidden?.(tree.projectPath, !tree.hidden)"
-          >
-            <SbIcon :name="tree.hidden ? 'eye-off' : 'eye'" :size="12" tone="muted" />
-          </button>
-          <span v-if="tree.sessions.length" class="project-tree__count" :title="`${tree.sessions.length} sessions`">{{ tree.sessions.length }}</span>
-          <button
-            type="button"
-            class="project-tree__new"
-            data-tooltip="Label what is worked on here"
-            aria-label="Label this tree"
-            @click.stop="treeNames.get(tree.projectPath)?.edit()"
-          >
-            <SbIcon name="pencil" :size="12" tone="muted" />
-          </button>
-          <button
-            type="button"
-            class="project-tree__new"
-            data-tooltip="New session"
-            aria-label="New session"
-            @click.stop="callbacks.newSession?.(tree, $event.currentTarget)"
-          >
-            <SbIcon name="plus" :size="12" tone="muted" />
-          </button>
+          <div class="project-tree__line">
+            <TreeGlyph :project="tree" />
+            <TreeName :ref="el => holdName(tree, el)" :project="tree" />
+            <span class="project-tree__spacer"></span>
+            <ChangeCounts v-if="!tree.hidden" :info="projectInfo[tree.projectPath]" say-clean />
+            <span v-if="tree.sessions.length" class="project-tree__count" :title="`${tree.sessions.length} sessions`">{{ tree.sessions.length }}</span>
+          </div>
+          <div class="project-tree__actions">
+            <button
+              type="button"
+              class="project-tree__new"
+              :class="{ 'is-shown': tree.hidden }"
+              :data-tooltip="tree.hidden ? 'Hidden from sessions — bring it back' : 'Hide from sessions'"
+              :aria-label="tree.hidden ? 'Bring this tree back' : 'Hide this tree from sessions'"
+              @click.stop="callbacks.setTreeHidden?.(tree.projectPath, !tree.hidden)"
+            >
+              <SbIcon :name="tree.hidden ? 'eye-off' : 'eye'" :size="12" tone="muted" />
+            </button>
+            <button
+              type="button"
+              class="project-tree__new"
+              data-tooltip="Label what is worked on here"
+              aria-label="Label this tree"
+              @click.stop="treeNames.get(tree.projectPath)?.edit()"
+            >
+              <SbIcon name="pencil" :size="12" tone="muted" />
+            </button>
+            <button
+              type="button"
+              class="project-tree__new"
+              data-tooltip="New session"
+              aria-label="New session"
+              @click.stop="callbacks.newSession?.(tree, $event.currentTarget)"
+            >
+              <SbIcon name="plus" :size="12" tone="muted" />
+            </button>
+          </div>
         </div>
         </template>
       </div>
@@ -248,6 +253,7 @@ import SbIcon from './SbIcon.vue';
 import { matchProjectPaths } from '../project-search.js';
 import { splitTrees } from '../worktrees.js';
 import TreeName from './TreeName.vue';
+import TreeMarks from './TreeMarks.vue';
 import TreeGlyph from './TreeGlyph.vue';
 import ChangeCounts from './ChangeCounts.vue';
 

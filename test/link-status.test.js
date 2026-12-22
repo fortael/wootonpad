@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { statusId, statusesIn, mergeStatuses, stackRows, gitlabApiUrl, readGitlab } = require('../link-status');
+const { statusId, statusesIn, mergeStatuses, stackRows, moveRow, headline, gitlabApiUrl, readGitlab } = require('../link-status');
 
 const MR = 'https://gitlab.com/group/app/-/merge_requests/42';
 const mcp = (tool, body, input = {}) => statusesIn({
@@ -102,4 +102,34 @@ test('the token is only for the GitLab in Settings', async () => {
   assert.equal(await readGitlab(MR, where, { token: 't', fetch }), null);
   assert.equal(calls.length, 1);
   await assert.rejects(readGitlab(own, where, { token: 't', fetch: async () => ({ ok: false, status: 401 }) }), /token/);
+});
+
+const saved = (...labels) => labels.map(label => ({ kind: label[0] === '!' ? 'request' : 'task', label, url: `https://x.example/${label}`, saved: true }));
+
+test('a link goes up or down among its neighbours, its children with it', () => {
+  const rows = saved('A-1', 'A-2', 'A-3', '!1', '!2');
+  const stacks = stackRows(rows, k => ({ 'A-2': 'A-1' }[k]));
+  const go = (label, step, from = stacks) => moveRow(from, `https://x.example/${label}`, step)?.map(u => u.split('/').pop()).join(' ') ?? null;
+  assert.equal(go('A-3', -1), 'A-3 A-1 A-2 !1 !2');
+  assert.equal(go('A-1', 1), 'A-3 A-1 A-2 !1 !2');
+  assert.equal(go('!2', -1), 'A-1 A-2 A-3 !2 !1');
+  assert.deepEqual([go('A-1', -1), go('A-2', 1), go('A-3', 1), go('!1', -1), go('!2', 1), go('no', 1)], [null, null, null, null, null, null]);
+  const named = [{ ...rows[0], saved: false }, ...rows.slice(1)];
+  assert.equal(go('A-3', -1, stackRows(named, () => '')), 'A-3 A-2 !1 !2');
+  assert.equal(go('A-2', -1, stackRows(named, () => '')), null, 'one the label names stays first');
+});
+
+test('the deepest task and the first request speak for a tree', () => {
+  const kept = { 'A-1': { text: 'To Do' }, 'A-2': { text: 'Doing', parent: 'A-1' }, 'A-3': { text: 'Done' } };
+  const say = (labels, statuses) => headline(saved(...labels), statuses).map(m => [m.row.label, m.status?.text]);
+  assert.deepEqual(say(['A-1', 'A-2', 'A-3', '!1', '!2'], kept), [['A-2', 'Doing'], ['!1', undefined]]);
+  assert.deepEqual(say(['A-1', 'A-3'], kept), [['A-3', 'Done']]);
+  assert.deepEqual(say([], kept), []);
+});
+
+test('a new title takes the old one\'s place, and branches are kept with it', () => {
+  const kept = { [MR]: { text: 'Open', state: 'open', title: 'Old', at: 1 } };
+  const learnt = mcp('get_merge_request', { web_url: MR, state: 'opened', title: 'New', source_branch: 'fix/a', target_branch: 'main' });
+  assert.deepEqual(mergeStatuses(kept, learnt, 2)[MR], { text: 'Open', state: 'open', title: 'New', from: 'fix/a', into: 'main', at: 2 });
+  assert.equal(mcp('x', { html_url: 'https://github.com/o/r/pull/7', state: 'open', head: { ref: 'b' }, base: { ref: 'main' } }).found[0].from, 'b');
 });

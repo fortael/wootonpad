@@ -5,6 +5,17 @@ Guidance for Claude Code (claude.ai/code) working in this repo.
 ## Rules
 
 - Never `git commit` or `git push` unless user explicitly asks.
+- The repository is public. Nothing from a real session goes into tests, comments
+  or docs: no real task numbers or titles, names, addresses, home folders,
+  session or connector ids. Use `demo`, `acme`, `x.example`, `DEV-1`.
+  `scripts/check-private.js` looks for them before a commit (`.githooks`) and in
+  `npm test`; it knows shapes, not names, so it does not replace looking.
+- MCP cards are designed on the landing page first: its "Styled MCP responses" tab
+  is the source of truth for how they look. A new card, or a new look for one, is
+  drafted there on made-up data (`src/landing/mcp-drafts.js`), shown to the user with `npm run build:landing` and
+  `npm run preview:landing` (`http://localhost:3000/#mcp`), and built into the app
+  only once they approve it; the draft then goes away and the tab draws the app's
+  own card. Any other design goes straight into the app, to be tried there.
 
 ## Commands
 
@@ -77,7 +88,9 @@ WootonPad = **Electron app**. Session manager + IDE emulator for Claude Code CLI
 | `session-handover.js` | What an agent may ask about its own session: which one it is (tool call id → session, from the PreToolUse hook), and carrying it on as a group session with its history. Behind `rename_session` and `move_session_to_group` |
 | `worktrees.js` | A repository's working trees and their aliases, from git's own files; groups project entries by them |
 | `work-links.js` | A branch's task and merge requests: task numbers out of labels and branch names, links saved in git config, noticing a request a session has just opened. Shared by main and the renderer |
-| `link-status.js` | How the work behind saved links stands, and what it is called. A Jira status is read out of what agents get from their own MCP servers (PostToolUse hook), so it is as old as the last look; a merge request's also from the GitLab API, with the token from Settings and only at the address given there. Kept in the `linkStatuses` setting, shown in `WorkLinks.vue` |
+| `link-status.js` | How the work behind saved links stands, and what it is called. Read out of what agents get from their own MCP servers and CLIs (PostToolUse hook), so it is as old as the last look, and asked for by the app itself (`link-refresh.js`). Also the order rows stand and move in (`stackRows`, `moveRow`) and which two speak for a tree in the sidebar (`headline`). Kept in the `linkStatuses` setting, shown in `WorkLinks.vue` |
+| `src/vue/task-stage.js` | A task's color and glyph by its status's name (work blue, review and testing brown, done green); Jira's category only when the name says nothing. Used by the lists, the panel and the chat's cards |
+| `link-refresh.js` | Asking how saved links stand without an agent: `gh`, `glab` (else the GitLab token), and Jira with the token from Settings. A token only goes to the address in Settings, a CLI is only asked about its own site or a remote's host. What is not set up comes back as a problem naming the setting. Behind the panel's Update statuses, `refresh_links` and `list_links` |
 | `desktop-archive.js` | Sessions archived in the official Claude desktop app, archived here too. Reads its files, never writes them: one way only |
 | `session-groups.js` | Group sessions: `<configDir>/groups/group-N` folders, `wooton-group.json` manifest, generated CLAUDE.md |
 | `chat-agent.js` | Chat tab assistant: persistent per-account SDK session in `<configDir>/wooton-chat`, its system prompt |
@@ -86,7 +99,8 @@ WootonPad = **Electron app**. Session manager + IDE emulator for Claude Code CLI
 | `git-refresh.js` | When a project's git numbers are re-read: a session's turn ends or stops to ask, and every 10 s while the one on screen works. The read itself is `refreshProjectGit` in `main.js` |
 | `external-editors.js` / `editor-launcher.js` | Opening a project's changes in the user's editor. JetBrains runs a script inside the open IDE (`ideScript`) and shows its own git diff; VS Code gets a two-file diff; so does Zed, in the project's window. The pick is per project (`externalEditor` setting), and clicks on changed files follow it |
 | `connector-directory.js` / `mcp-login.js` | "Add connector" on the account page: claude.ai's public directory, trimmed and searched, and `claude mcp login` run in a hidden pseudo-terminal (it refuses to work without one). A service only claude.ai can sign in to is opened there instead. Servers are added with `claude mcp add-json --scope user`: the CLI ignores `mcpServers` in settings.json |
-| `src/vue/mcp-tools.js` | MCP calls in words: known services (Slack, Gmail, Jira, JetBrains…) get a card like Buddy's, any other server a readable row. A new service is one line in `SERVICES`. A Jira answer is drawn as the issue (`jira-issues.js`): title, status, people, five lines of the description, with only the fields the answer carries — except the status, which falls back to the last one seen (`link-statuses.js`). Gmail and Slack answers are drawn as their messages (`message-lists.js`), Google Calendar's as events by day (`calendar-events.js`) |
+| `src/vue/mcp-tools.js` | MCP calls in words: known services (Slack, Gmail, Jira, JetBrains…) get a card like Buddy's, any other server a readable row. A new service is one line in `SERVICES`. A Jira answer is drawn as the issue (`jira-issues.js`): title, status, people, dates, five lines of the description, its links and the last comment, with only the fields the answer carries — except the status, which falls back to the last one seen (`link-statuses.js`). Gmail and Slack answers are drawn as their messages (`message-lists.js`), Google Calendar's as events by day (`calendar-events.js`). Buddy's own lists of sessions and projects are tables (`wootonList` in `wooton-tools.js`; links, git, TODO, limits, files and containers in `wooton-answers.js`; both read the lines `wooton-mcp.js` writes: change them together). Calls of one tool in a row are one card with a row per call (`joinCards` in `message-render.js`). Each has made-up examples on the landing page's "Styled MCP responses" tab (`src/landing/mcp-showcase.js`), drawn by the same renderer; cards still being designed are there too (`mcp-drafts.js`, empty when there are none) |
+| `src/vue/service-answers.js` | Every other service's answer as a card: one tolerant reader a service (GitHub and GitLab in `request-answers.js`, Kibana and Grafana in `log-answers.js`, shared parts in `answer-read.js`) gives a `Card` of title, pills, rows, table, log lines or a curve, or null, and then the answer is shown as it came. Drawn by `renderAnswer` in `message-render.js`; examples in `src/landing/mcp-showcase-services.js`. "Open in Discover" needs the query, the time and Kibana's address, which `kibana-servers` takes from the MCP config; without all three there is no link |
 | `session-plan.js` | Claude's plan cards in the SDK chat, folded from its task tool calls — shared by main (whole transcript) and the renderer (live). Needs `CLAUDE_CODE_ENABLE_TODO_TOOLS`, set in `sdk-session.js`. The Claude desktop app's plan (`mcp__ccd_turn__*`) is folded into the same cards |
 | `session-tasks.js` | What a session runs right now — sub-agents and commands, in front or behind — folded from the SDK stream in `sdk-session.js`. Drawn under the call's row (`paintTasks`) and in Background tasks, with Stop and Move to background. The Stop of a turn leaves them running (`perTaskStopAffordance`) |
 | `subagent-mcp.js` | Holds a sub-agent back while the session's MCP servers are still connecting (SubagentStart hook, first 35 s only) and tells it how each stands; otherwise it reports "no access to Jira". SDK sessions only |
@@ -94,6 +108,7 @@ WootonPad = **Electron app**. Session manager + IDE emulator for Claude Code CLI
 | `project-instructions.js` | A project's CLAUDE.md and CLAUDE.local.md — the second only for this machine, kept out of git through `.git/info/exclude`. In the side panel's Working tree pane |
 | `src/vue/agent-message.js` | User turns nobody typed: a sub-agent's report, a background task's end, a skill's instructions, and prompts queued mid-turn. Drawn by `renderAgentMessage` in `message-render.js` |
 | `turn-changes.js` | The "Changed N files" card under a chat answer: which turns earn one (a finished plan, or 3+ files and 150+ lines) and what they changed, from the transcript's own edit results — not git. Read by `transcript-window.js`, drawn by `ChangesCard.vue` |
+| `src/vue/edit-diff.js` | The diff behind an Edit or Write row and its +N −N: from the answer's `structuredPatch` (real line numbers), or from the call's own texts until it lands. Drawn by `makeDiff` in `message-render.js`, which also puts lines and size on a Read row |
 | `todo-due.js` | Due dates on TODO notes: parsing, status, labels, Buddy's agenda — shared by main and the renderer |
 | `session-alerts.js` | When a session is worth a system notification (waiting on you; finished a turn longer than the threshold) |
 | `tray-status.js` | Menu-bar status light (macOS): state from session statuses, icons drawn as bitmaps |
@@ -131,17 +146,24 @@ have sessions: the `worktreeParents` setting remembers whose they were. Agents
 get `list_worktrees`, `create_worktree`, `set_worktree_alias` and
 `remove_worktree` (asks first).
 
+A group's folder counts as a tree of its own here (`group.tree`, `placeAround` in
+`main.js`): it is no git repository, so its label and links are in the `groupWork`
+setting, and are drawn on the rows of its sessions. What a group session saves or
+opens goes with the group, never with one of its projects.
+
 What a tree is for goes past its label (`work-links.js`). Links to tasks and
 merge requests are saved in the repository's git config under the branch checked
 out there (`branch.<name>.wooton-link`, one line each) — a branch can be in one
 tree at a time, so each tree has its own. Task numbers are also read from the
 label, or from the branch when the label has none; `taskBaseUrl` (Settings →
-Integrations) says where they lead. Shown in the session header and in the side
-panel's Working tree pane (`WorkLinks.vue`); agents get `work_context` and
-`link_work`. A request opened by a session (`glab mr create`, `gh pr create`, or
+Integrations) says where they lead. Shown in the session header, in the side
+panel's Working tree pane and on the project page's Links tab (`WorkLinks.vue`), where they can be put in order: the
+deepest task and the first request have their status at the end of the tree's row
+in the sidebar (`TreeMarks.vue`), or of the project's when it has only the one. Agents get `work_context`, `link_work`, `refresh_links` and, over
+all projects, `list_links`. A request opened by a session (`glab mr create`, `gh pr create`, or
 a push the server answers with one) is saved from the PostToolUse hook, if its
 address is one of the tree's remotes.
-Every SDK session has the tools for this, in process (`sessionMcpServer`, five
+Every SDK session has the tools for this, in process (`sessionMcpServer`, six
 of `wooton-mcp.js`'s), unless its account has the whole set over Buddy MCP. What
 is saved also goes along with a prompt (`workNote` in `main.js`): the first one,
 and the next after a change.

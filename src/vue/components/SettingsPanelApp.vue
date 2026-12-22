@@ -758,12 +758,45 @@
                 <input
                   type="url"
                   class="settings-input"
+                  data-field="taskBaseUrl"
                   v-model="form.taskBaseUrl"
                   placeholder="https://company.atlassian.net"
                   spellcheck="false"
                   autocomplete="off"
                 >
                 <div v-if="form.taskBaseUrl" class="settings-description" style="align-self: flex-start">{{ taskExample ? `DEV-123 opens ${taskExample}` : 'Not a web address' }}</div>
+              </div>
+            </div>
+            <div class="settings-field">
+              <div class="settings-field-info">
+                <span class="settings-label">Jira E-mail</span>
+                <div class="settings-description">Of the account the token belongs to. Jira Cloud needs it; leave it empty for a Jira on your own server.</div>
+              </div>
+              <div class="settings-field-control">
+                <input
+                  type="email"
+                  class="settings-input"
+                  data-field="jiraEmail"
+                  v-model="form.jiraEmail"
+                  placeholder="you@x.example"
+                  spellcheck="false"
+                  autocomplete="off"
+                >
+              </div>
+            </div>
+            <div class="settings-field">
+              <div class="settings-field-info">
+                <span class="settings-label">Jira Token</span>
+                <div class="settings-description">API token (Jira Cloud) or personal access token (your own server). Lets saved tasks be updated without asking an agent. Sent only to the Jira address above.</div>
+              </div>
+              <div class="settings-field-control">
+                <input
+                  type="password"
+                  class="settings-input"
+                  data-field="jiraToken"
+                  v-model="form.jiraToken"
+                  autocomplete="off"
+                >
               </div>
             </div>
           </div>
@@ -779,6 +812,7 @@
                 <input
                   type="url"
                   class="settings-input"
+                  data-field="gitlabBaseUrl"
                   v-model="form.gitlabBaseUrl"
                   placeholder="https://gitlab.com"
                   spellcheck="false"
@@ -790,12 +824,13 @@
             <div class="settings-field">
               <div class="settings-field-info">
                 <span class="settings-label">GitLab Token</span>
-                <div class="settings-description">Personal access token for GitLab API (read_api scope). Used for project avatars and for how saved merge requests stand.</div>
+                <div class="settings-description">Personal access token for GitLab API (read_api scope). Used for project avatars, and to update saved merge requests when GitLab CLI (glab) is not installed or not signed in.</div>
               </div>
               <div class="settings-field-control">
                 <input
                   type="password"
                   class="settings-input"
+                  data-field="gitlabToken"
                   v-model="form.gitlabToken"
                   placeholder="glpat-…"
                   autocomplete="off"
@@ -847,7 +882,8 @@
           <button v-else class="settings-update-check" type="button" @click="checkUpdates">Check for updates</button>
         </template>
       </div>
-      <span v-if="ideNotice" class="settings-notice">{{ ideNotice }}</span>
+      <!-- In the footer, as it stays in sight whichever field is gone to. -->
+      <span v-if="ideNotice || store.settingsFocus?.notice" class="settings-notice" role="status">{{ ideNotice || store.settingsFocus.notice }}</span>
       <div class="settings-btn-row">
         <SbButton v-if="isProject" variant="danger" size="sm" @click="removeProject">Hide Project</SbButton>
         <SbButton variant="secondary" size="sm" @click="close">Cancel</SbButton>
@@ -860,7 +896,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import { store } from '../store.js';
 import { DEFAULT_PROMPTS as BUDDY_PROMPT_DEFAULTS } from '../buddy-suggestions.js';
 import { DESIGNS, designById } from '../buddy-designs.js';
@@ -1032,6 +1068,8 @@ const form = reactive({
   terminalLineHeight: 1.25,
   commitMessagePrompt: '',
   gitlabToken: '',
+  jiraEmail: '',
+  jiraToken: '',
   taskBaseUrl: '',
   gitlabBaseUrl: '',
   summaryLanguage: '',
@@ -1189,6 +1227,8 @@ async function loadSettings() {
     form.terminalLineHeight = current.terminalLineHeight ?? METRIC_DEFAULTS.terminalLineHeight;
     form.commitMessagePrompt = current.commitMessagePrompt || COMMIT_MSG_PROMPT_DEFAULT;
     form.gitlabToken = current.gitlabToken || '';
+    form.jiraEmail = current.jiraEmail || '';
+    form.jiraToken = current.jiraToken || '';
     form.taskBaseUrl = current.taskBaseUrl || '';
     form.gitlabBaseUrl = current.gitlabBaseUrl || '';
     form.summaryLanguage = current.summaryLanguage || '';
@@ -1265,6 +1305,8 @@ async function save() {
       terminalLineHeight: Number(form.terminalLineHeight) || METRIC_DEFAULTS.terminalLineHeight,
       commitMessagePrompt: form.commitMessagePrompt === COMMIT_MSG_PROMPT_DEFAULT ? '' : (form.commitMessagePrompt || ''),
       gitlabToken: form.gitlabToken || '',
+      jiraEmail: form.jiraEmail.trim(),
+      jiraToken: form.jiraToken.trim(),
       taskBaseUrl: form.taskBaseUrl.trim(),
       gitlabBaseUrl: form.gitlabBaseUrl.trim(),
       summaryLanguage: form.summaryLanguage || '',
@@ -1363,9 +1405,22 @@ function checkUpdates() { window.api.updaterCheck(); }
 function openReleasesPage() { window.api.openExternal('https://github.com/dabbleton/wootonpad/releases/latest'); }
 
 // ── Lifecycle ─────────────────────────────────────────────────────
+/** Go to the field Settings was opened for. */
+async function showFocused() {
+  const focus = store.settingsFocus;
+  if (!focus?.tab) return;
+  tab.value = focus.tab;
+  await nextTick();
+  const input = document.querySelector(`.settings-input[data-field="${focus.field}"]`);
+  input?.scrollIntoView({ block: 'center' });
+  input?.focus();
+}
+watch(() => store.settingsFocus, () => { if (!loading.value) showFocused(); });
+
 onMounted(async () => {
   window.api.apiModels?.().then((list) => { apiModels.value = Array.isArray(list) ? list : []; }).catch(() => {});
   await loadSettings();
+  await showFocused();
   if (!isProject.value) {
     window.api.onUpdaterEvent((type, data) => {
       switch (type) {

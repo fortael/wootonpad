@@ -69,6 +69,7 @@
 
   /* Semantic status */
   --status-running: var(--green-600);
+  --work-review: #a9611f;
   --status-idle: var(--ink-400);
   --status-warning: var(--amber-600);
   --status-danger: var(--red-600);

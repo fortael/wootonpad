@@ -154,7 +154,7 @@
             :class="{ 'is-busy': loading }"
             data-tooltip="Refresh"
             aria-label="Refresh"
-            @click="load(); workLinksRef?.refresh(true)"
+            @click="load(); workLinksRef?.refresh(true); memberLinksRef?.refresh(true)"
           >
             <SbIcon name="refresh-cw" :size="12" />
           </button>
@@ -173,9 +173,15 @@
              A line of their own: next to the title and the buttons, either one
              being long left no room for the other. -->
         <div v-if="scope !== 'chat' && tab !== 'group' && tab !== 'mods'" class="sbx-sidepanel__where">
+          <template v-if="isGroup && tab === 'tree'">
+            <SbIcon name="layers" :size="12" tone="muted" />
+            <span class="sbx-sidepanel__branch" :title="groupDir">{{ subject?.group?.name || baseOf(groupDir) }}</span>
+          </template>
+          <template v-else>
           <SbIcon name="git-branch" :size="12" tone="muted" />
           <span class="sbx-sidepanel__branch" :title="detail?.branch || ''">{{ detail?.branch || '—' }}</span>
           <span class="sbx-sidepanel__path" :title="projectPath">{{ shortPath }}</span>
+          </template>
         </div>
       </header>
 
@@ -184,25 +190,10 @@
            working tree, a compose file and a shell each belong to exactly
            one of them. So those panes pick one here rather than pretending
            the group has a tree of its own. -->
-      <div
-        v-if="isGroup && PROJECT_SCOPED.has(tab) && !viewedFile && !activeDiff && !editingDoc"
-        class="sbx-sidepanel__subtabs sbx-sidepanel__projtabs"
-      >
-        <button
-          v-for="gp in groupProjects"
-          :key="gp"
-          type="button"
-          class="sbx-sidepanel__subtab sbx-sidepanel__projtab"
-          :class="{ 'is-active': gp === projectPath }"
-          :title="gp"
-          @click="scopeTo(gp)"
-        >
-          <ProjectAvatar class="sbx-sidepanel__projavatar" :project-path="gp" />
-          {{ baseOf(gp) }}
-          <span v-if="groupCounts[gp]?.changedCount" class="sbx-sidepanel__subcount">{{ groupCounts[gp].changedCount }}</span>
-          <span v-if="groupCounts[gp]?.unpushedCount" class="sbx-sidepanel__subcount is-unpushed">{{ groupCounts[gp].unpushedCount }}↑</span>
-        </button>
-      </div>
+      <GroupProjectTabs
+        v-if="isGroup && PROJECT_SCOPED.has(tab) && tab !== 'tree' && !viewedFile && !activeDiff && !editingDoc"
+        :paths="groupProjects" :active="projectPath" :counts="groupCounts" @pick="scopeTo"
+      />
 
       <!-- ── File overlay ────────────────────────────────────────────── -->
       <div v-if="viewedFile" class="sbx-sidepanel__pane sbx-sidepanel__pane--diff">
@@ -276,6 +267,8 @@
       </div>
 
       <div v-else-if="tab === 'group'" class="sbx-sidepanel__pane sbx-grouppane">
+        <WorkLinks ref="workLinksRef" :project-path="subject?.group?.dir || groupDir" />
+
         <div class="sbx-sidepanel__seclabel">Projects</div>
         <div
           v-for="gp in groupProjects"
@@ -527,7 +520,14 @@
            there. -->
       <template v-else-if="tab === 'tree'">
         <div class="sbx-sidepanel__pane">
-          <WorkLinks ref="workLinksRef" :project-path="projectPath" />
+          <!-- A group's links are the whole group's, so they come before the
+               choice of project; what is under it is that project's own. -->
+          <template v-if="isGroup">
+            <WorkLinks ref="workLinksRef" :project-path="subject?.group?.dir || groupDir" />
+            <GroupProjectTabs class="is-inline" :paths="groupProjects" :active="projectPath" :counts="groupCounts" @pick="scopeTo" />
+            <WorkLinks v-if="memberHasWork" ref="memberLinksRef" :project-path="projectPath" />
+          </template>
+          <WorkLinks v-else ref="workLinksRef" :project-path="projectPath" />
 
           <!-- What Claude is told about the project before anything is asked. -->
           <template v-if="instructions.length">
@@ -793,6 +793,8 @@ import { tabsFor, panelTab, setSidePanelTab } from '../side-panel-tabs.js';
 import ProjectAvatar from './ProjectAvatar.vue';
 import DueChip from './DueChip.vue';
 import WorkLinks from './WorkLinks.vue';
+import GroupProjectTabs from './GroupProjectTabs.vue';
+import { workRows } from '../../../work-links.js';
 import TodoProgress from './TodoProgress.vue';
 import NoteMetaBar from './NoteMetaBar.vue';
 import ModSurface from './ModSurface.vue';
@@ -1560,6 +1562,12 @@ function editNote(note) {
 }
 
 const workLinksRef = ref(null);
+const memberLinksRef = ref(null);
+/** A group's project may have a label and links of its own, from sessions of its own. */
+const memberHasWork = computed(() => {
+  const tree = (store.allProjects || []).find(p => p.projectPath === projectPath.value)?.tree;
+  return !!tree && (!!tree.alias || workRows(tree, { base: store.taskBaseUrl, gitlab: store.gitlabBaseUrl }).length > 0);
+});
 
 /** The project's CLAUDE.md files — project-instructions.js. */
 const instructions = ref([]);

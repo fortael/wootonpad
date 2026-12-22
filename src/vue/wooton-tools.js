@@ -127,7 +127,6 @@ const TOOLS = {
     detail: (input) => joinDetail(
       SCOPE_LABEL[input.scope] || '',
       Number(input.activeWithinSeconds) > 0 ? `last ${spanLabel(input.activeWithinSeconds)}` : '',
-      Number(input.limit) > 0 ? `up to ${Math.round(Number(input.limit))}` : '',
     ),
   },
   read_session: {
@@ -168,6 +167,19 @@ const TOOLS = {
   work_context: {
     verb: 'Checked task and links', icon: 'git-pull-request', kind: 'read',
     detail: (input) => (input.path ? baseName(input.path) : ''),
+  },
+  refresh_links: {
+    verb: 'Updated link statuses', icon: 'refresh-cw', kind: 'read',
+    detail: (input) => (input.path ? baseName(input.path) : ''),
+  },
+  list_links: {
+    verb: 'Listed saved links', icon: 'git-pull-request', kind: 'read',
+    detail: (input) => joinDetail(
+      input.kind === 'requests' ? 'merge requests' : input.kind === 'tasks' ? 'tasks' : '',
+      input.unfinished ? 'unfinished' : '',
+      input.search ? quoted(input.search) : '',
+      input.refresh ? 'updated' : '',
+    ),
   },
   unpushed_work: { verb: 'Checked unpushed work', icon: 'git-fork', kind: 'read' },
   account_limits: { verb: 'Checked usage limits', icon: 'chart-no-axes-column', kind: 'read' },
@@ -404,4 +416,138 @@ export function summarizeWootonResult(text, isError) {
   if (failed) headline = headline.replace(ERROR_PREFIX, '');
 
   return { lines: rows.length, sessions, projects, headline, titles, isError: failed };
+}
+
+// ── Lists ─────────────────────────────────────────────────────────
+//
+// The tools that answer with sessions or projects write a line for each, and
+// the card draws those as the rows of a table. Read back out of the lines
+// wooton-mcp.js writes (sessionLine, projectLine), whatever facts each has.
+
+const LISTS = new Set(['list_projects', 'list_sessions', 'search_sessions', 'read_sessions',
+  'peek_active_sessions', 'list_worktrees', 'unpushed_work', 'list_groups']);
+
+const SESSION_ROW = /^(\s*)@session:([0-9a-f-]{36}) — "(.*?)" · (.*)$/i;
+const PROJECT_ROW = /^@project:(.+?) — (.*)$/;
+const GROUP_ROW = /^group \S+ — "(.*?)" · \d+ projects · created (.+?) · /;
+const MEMBER_ROW = /^\s+@project:(.+)$/;
+const MESSAGE_ROW = /^\s+(user|assistant) · [^:]+: (.*)$/;
+const WHEN = /^(just now|unknown|no activity|in \d+\w+|\d+\w+ ago)$/;
+
+/** What a number in a row counts, and so the column it stands in. */
+const COUNTED = { msgs: 'messages', sessions: 'sessions', changed: 'changed', unpushed: 'unpushed' };
+/** The columns after the title, in order. Those that only say whose it is are words. */
+const COLUMNS = ['project', 'account', 'changed', 'unpushed', 'sessions', 'messages', 'time'];
+
+/** A row's facts. A quoted name may have the separator in it. */
+function factsOf(text) {
+  const facts = [];
+  for (const piece of text.split(' · ')) {
+    const last = facts.at(-1);
+    if (last && /^(label|group|account) "/.test(last) && !/^\w+ ".*"$/.test(last)) facts[facts.length - 1] = `${last} · ${piece}`;
+    else facts.push(piece);
+  }
+  return facts;
+}
+
+const inQuotes = text => text.replace(/^[^"]*"(.*)"$/, '$1');
+
+function readFacts(row, facts) {
+  for (const fact of facts) {
+    const [, n, unit] = /^(\d+) (msgs|sessions|changed|unpushed)$/.exec(fact) || [];
+    if (unit) { if (Number(n)) row.cells[COUNTED[unit]] = `${n} ${unit === 'msgs' ? 'messages' : unit}`.replace(/^(1 (?:message|session))s$/, '$1'); }
+    else if (WHEN.test(fact)) { if (fact !== 'unknown') row.cells.time = fact; }
+    else if (fact === 'running') row.state = 'running';
+    else if (fact === 'requires_action') row.state = 'waiting';
+    else if (fact === 'archived') row.archived = true;
+    else if (fact.startsWith('matched: ')) row.marks = fact.slice(9).split(', ');
+    else if (fact.startsWith('account "')) row.cells.account = inQuotes(fact);
+    else if (fact.startsWith('branch ')) row.branch = fact.slice(7);
+    else if (/^(label|group) "/.test(fact)) row.notes.push(inQuotes(fact));
+    else if (fact === 'main') row.notes.push('main tree');
+    else if (fact === 'started by you') row.notes.push('started by Buddy');
+    else if (fact.startsWith('worktree of @project:')) row.notes.push(`worktree of ${baseName(fact)}`);
+    else if (/^https?:/.test(fact)) row.notes.push(...fact.split(' ').map(url => describeLink(url).label));
+    // Neither says anything of a row that the row does not.
+    else if (!['idle', 'exited', 'linked', 'no branch'].includes(fact)) row.notes.push(fact);
+  }
+  return row;
+}
+
+/**
+ * An answer that is a list, as rows; null for any other.
+ *
+ * @param {string} tool  the bare name, `list_sessions`
+ * @returns {{ rows: { kind: 'session'|'project'|'group', id?: string, path?: string, paths?: string[], title: string,
+ *   project?: string, nested: boolean, state?: 'running'|'waiting', archived?: boolean, branch?: string,
+ *   notes: string[], marks: string[], cells: Record<string, string>, snippet?: string }[],
+ *   columns: string[], more: string }|null}
+ */
+export function wootonList(tool, text) {
+  if (!LISTS.has(tool)) return null;
+  const rows = [];
+  let more = '';
+  for (const line of wootonResultText(text).split('\n')) {
+    const session = SESSION_ROW.exec(line);
+    const project = !session && PROJECT_ROW.exec(line);
+    const message = MESSAGE_ROW.exec(line);
+    if (session) {
+      const [name, ...facts] = factsOf(session[4]);
+      rows.push(readFacts({
+        kind: 'session', id: session[2], title: session[3], project: name, nested: !!session[1], notes: [], marks: [], cells: { project: name },
+      }, facts));
+    } else if (project) {
+      const name = baseName(project[1]);
+      // Two of the lists put the project's name first, which may not be its folder's.
+      const facts = factsOf(project[2]);
+      const named = tool === 'list_worktrees' ? name : facts.shift();
+      rows.push(readFacts({
+        kind: 'project', path: project[1], title: named || name, nested: false, notes: [], marks: [], cells: {},
+      }, facts));
+    } else if (tool === 'list_groups') {
+      const group = GROUP_ROW.exec(line);
+      const member = MEMBER_ROW.exec(line);
+      if (group) rows.push({ kind: 'group', title: group[1], paths: [], nested: false, notes: [], marks: [], cells: { time: group[2] } });
+      else if (member && rows.length) rows.at(-1).paths.push(member[1]);
+    } else if (line.startsWith('… ')) more = line.slice(2);
+    else if (rows.length && line.startsWith('  … ')) rows.at(-1).snippet = line.slice(4).replace(/^(\.{3}|…)\s*/, '');
+    // Of a session's messages the last: where it stands.
+    else if (rows.length && message) rows.at(-1).snippet = `${message[1] === 'user' ? 'You' : 'Claude'}: ${message[2]}`;
+  }
+  if (!rows.length) return null;
+  // Whose they are is worth a column only when that differs. A session under
+  // its tree stands there already.
+  for (const key of ['project', 'account']) {
+    const top = rows.filter(row => row.kind === 'session' && !row.nested);
+    const several = new Set(top.map(row => row.cells[key])).size > 1;
+    for (const row of rows) if (!several || row.nested) delete row.cells[key];
+  }
+  return { rows, columns: COLUMNS.filter(key => rows.some(row => row.cells[key])), more };
+}
+
+/** Did a list come back with nothing in it? */
+export function foundNothing(tool, text) {
+  return LISTS.has(tool) && !wootonList(tool, text) && /^(No |Nothing |Every project is clean)/.test(wootonResultText(text));
+}
+
+/** The tools whose `path` is a working tree; elsewhere it may be any file. */
+const TREE_TOOLS = new Set(['work_context', 'refresh_links', 'link_work', 'set_worktree_alias', 'remove_worktree']);
+
+/** The one project a call was about, '' for none or several. */
+export function aboutProject(tool, input) {
+  const projects = projectsOf(input && typeof input === 'object' ? input : {});
+  if (projects.length) return projects.length === 1 ? projects[0] : '';
+  const path = TREE_TOOLS.has(tool) && typeof input?.path === 'string' ? input.path.trim() : '';
+  return ABSOLUTE_RE.test(path) ? path : '';
+}
+
+/** An act's answer that only says it was done, to what the card already names. */
+const DONE = /^((Started|Queued for|Stopped|Archived|Restored) @session:|Created @project:|Removed the working tree|Deleted session |Opened (?!.* — ))|( is now called ".*"| has its automatic title back| is labelled ".*"| has no label now)\.$/;
+
+const TODO_DONE = /^(Toggled item \d+ in .+|Archived [^@].*|.+ is back in the list|(List|Item \d+ in) .+ (is now due .+|has no due date now))\.$/;
+
+export function saysOnlyDone(text) {
+  const said = wootonResultText(text).trim();
+  // Its projects are on the card already.
+  return DONE.test(said) || TODO_DONE.test(said) || /^Group \S+ now holds \d+ projects:(\n\s+@project:.+)*$/.test(said);
 }

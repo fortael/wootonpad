@@ -40,7 +40,7 @@ test('a tool nobody spelled out is still made readable', () => {
     ['Jira', 'Read transitions for issue', 'A-1', 'read']);
   assert.deepEqual(said('mcp__plugin_team_deploys__start_rollout', { name: 'api' }).slice(0, 3),
     ['Deploys', 'Start rollout', '“api”']);
-  assert.equal(describeMcpCall('mcp__e8d4afee-34c4-48cc-9267-cd51a1ba3e99__search').label, 'Connector');
+  assert.equal(describeMcpCall('mcp__9d8c7b6a-1111-4222-8333-444444444444__search').label, 'Connector');
   assert.equal(describeMcpCall('Bash'), null);
   assert.deepEqual(parseMcpName('mcp__a__b__c'), { server: 'a', tool: 'b__c' });
 });

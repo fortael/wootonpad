@@ -27,8 +27,8 @@ os.homedir = () => HOME;
 delete process.env.CLAUDE_CONFIG_DIR;
 
 const DISTRO = 'Ubuntu';
-const PROJECT_POSIX = '/home/delirus/work/proj';
-const PROJECT_UNC = '\\\\wsl.localhost\\Ubuntu\\home\\delirus\\work\\proj';
+const PROJECT_POSIX = '/home/demo/work/proj';
+const PROJECT_UNC = '\\\\wsl.localhost\\Ubuntu\\home\\demo\\work\\proj';
 
 const calls = { readdirSync: [], existsSync: [], readFileSync: [], statSync: [], spawn: [] };
 const settings = new Map([
@@ -36,8 +36,8 @@ const settings = new Map([
     { id: 'default', name: 'Default', configDir: realPath.join(HOME, '.claude') },
     {
       id: 'wsl-test', name: 'WSL — Ubuntu',
-      configDir: '\\\\wsl.localhost\\Ubuntu\\home\\delirus\\.claude',
-      wslDistro: DISTRO, wslUncPrefix: '\\\\wsl.localhost\\', wslHome: '/home/delirus',
+      configDir: '\\\\wsl.localhost\\Ubuntu\\home\\demo\\.claude',
+      wslDistro: DISTRO, wslUncPrefix: '\\\\wsl.localhost\\', wslHome: '/home/demo',
     },
   ]],
   ['global', { activeAccountId: 'wsl-test' }],
@@ -164,7 +164,7 @@ test('every handler that touches a project file gets the UNC translation', async
 test('a folder picked as UNC is stored POSIX and encodes the folder Claude creates', async () => {
   const result = await handlers.get('add-project')({}, PROJECT_UNC);
   assert.equal(result.projectPath, PROJECT_POSIX);
-  assert.equal(result.folder, '-home-delirus-work-proj');
+  assert.equal(result.folder, '-home-demo-work-proj');
 });
 
 test('a folder from another distribution is refused with the account to switch to', async () => {
@@ -177,7 +177,7 @@ test('a command that runs in the project is routed into the distribution', async
   // git is not installed in the simulated distro, so this fails — but on the
   // command it actually tried to run, which is what is under test.
   assert.equal(result.ok, false);
-  assert.match(result.error, /wsl\.exe -d Ubuntu --cd \/home\/delirus\/work\/proj/);
+  assert.match(result.error, /wsl\.exe -d Ubuntu --cd \/home\/demo\/work\/proj/);
 });
 
 test('a Claude session for a WSL account is spawned inside the distribution', async () => {

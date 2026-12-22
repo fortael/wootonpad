@@ -24,6 +24,7 @@ const { z } = require('zod');
 const todoDue = require('./todo-due');
 const { normalizeTerms } = require('./session-find');
 const { toolUseIdOf } = require('./session-handover');
+const { statusId } = require('./link-status');
 
 // The SDK ships as ESM and this process is CommonJS — same dynamic import,
 // same lazy caching as sdk-session.js. A user who never opens the Chat tab
@@ -81,10 +82,18 @@ async function targetSession(sessionId, extra) {
 }
 
 /** The same for a folder: the one named, or the calling session's own. */
-async function targetFolder(folder, extra) {
+async function targetFolder(folder, extra, sessionId = null) {
   if (folder) return folder;
-  const own = dep('sessionFolder')(await targetSession(null, extra));
-  if (!own) throw new Error('pass the path: this session works in several projects');
+  const own = dep('sessionFolder')(await targetSession(sessionId, extra));
+  if (!own) throw new Error(`pass the path: ${sessionId ? 'that' : 'this'} session works in several projects`);
+  return own;
+}
+
+/** Where a label and links are kept: the folder named, the session's working tree, or its group. */
+async function targetPlace(folder, extra, sessionId = null) {
+  if (folder) return folder;
+  const own = dep('sessionPlace')(await targetSession(sessionId, extra));
+  if (!own) throw new Error('pass the path: it is not known where that session works');
   return own;
 }
 
@@ -105,16 +114,34 @@ const projectRef = (p) => `@project:${p}`;
 // read a POSIX path with Windows rules.
 const baseName = (p) => String(p || '').split('/').filter(Boolean).pop() || String(p || '');
 
-/** A tree's work — work-links.js — in lines. */
-function workText(tree, work) {
-  const lines = [`${projectRef(tree.path)} — ${tree.branch ? `branch ${tree.branch}` : 'no branch checked out'}${tree.alias ? ` · label ${quoted(tree.alias)}` : ''}`];
-  for (const t of work.tasks) lines.push(`task ${t.key}${t.url ? ` ${t.url}` : ''}`);
+/** How a task or a request stood when it was last seen, to end its line with. */
+function seenText(kept) {
+  if (!kept?.text && !kept?.title) return '';
+  return ` — ${kept.text ? `${oneLine(kept.text, 60)}, seen ${relativeTime(kept.at)}` : 'status not known'}${kept.title ? ` · ${quoted(kept.title)}` : ''}${kept.into ? ` · ${kept.from} → ${kept.into}` : ''}`;
+}
+
+/**
+ * A tree's work — work-links.js — in lines. Without `statuses` it says nothing
+ * that changes by itself: the note that goes with a prompt is told apart by it.
+ */
+function workText(tree, work, statuses = {}) {
+  const lines = [`${projectRef(tree.path)} — ${tree.group ? `group ${oneLine(tree.name)}` : tree.branch ? `branch ${tree.branch}` : 'no branch checked out'}${tree.alias ? ` · label ${quoted(tree.alias)}` : ''}`];
+  for (const t of work.tasks) lines.push(`task ${t.key}${t.url ? ` ${t.url}` : ''}${seenText(statuses[t.key])}`);
   const requests = work.links.filter(l => l.kind === 'request');
-  for (const l of requests) lines.push(`merge request ${l.label} ${l.url}`);
+  for (const l of requests) lines.push(`merge request ${l.label} ${l.url}${seenText(statuses[statusId(l.url)])}`);
   for (const l of work.links) if (l.kind === 'link') lines.push(`link ${l.url}`);
   if (!work.tasks.length) lines.push('no task known');
   if (!requests.length) lines.push('no merge requests saved');
   return lines.join('\n');
+}
+
+/** What could not be asked, and the way round it. */
+function problemLines(problems) {
+  if (!problems?.length) return [];
+  return [
+    ...problems.map(p => `not updated: ${oneLine(p.text)}`),
+    'For those, read the task or request with your own tools if you have any (a Jira or GitLab MCP server, gh, glab): WootonPad keeps the status it sees.',
+  ];
 }
 
 function toMs(value) {
@@ -238,6 +265,14 @@ reach. Every session gets the full id — archived ones and long lists included;
 never shorten it to the first eight characters. Use the markup inline, in
 ordinary sentences — "@session:… is still waiting on a permission prompt" — not
 as a separate list of links.
+
+Links — Jira tasks, merge and pull requests — are saved with a git worktree, not
+with a session. "Add / save this link", "attach it to the session", "to the tree"
+all mean link_work, on the worktree that session works in. For any question about
+merge requests or tasks start with list_links: it reads what is saved here, across
+all projects, for next to nothing. Go to GitLab, GitHub or Jira themselves only
+when the user asks for that by name or what they want is not among the saved. To
+bring statuses up to date use refresh_links, or list_links with refresh: true.
 
 TODO notes carry due dates: a whole list can have one, and each item its own
 (an item without one is due with its list). For "what should I do", "what
@@ -505,13 +540,68 @@ const SPECS = [
 
   {
     name: 'work_context',
-    description: 'The links attached to this git worktree — Jira tasks, GitLab merge requests, GitHub pull requests — with its branch and label. Shared by every session in the worktree and kept between them. Start here when the user asks what links are here, or about "the task", "the MR" or their status without naming one, then check each with glab, gh or the tracker\'s tools.',
+    description: 'The links attached to this git worktree — Jira tasks, GitLab merge requests, GitHub pull requests — with its branch, its label and how each stood when last seen. Shared by every session in the worktree and kept between them. Start here when the user asks what links are here, or about "the task" or "the MR" without naming one. When they want the current status, call refresh_links instead.',
     schema: {
       path: z.string().optional().describe('Absolute path of the tree. Omit for the one this session was started in.'),
+      sessionId: z.string().optional().describe('Session UUID, for the tree another session works in.'),
     },
-    async handler({ path }, extra) {
-      const { tree, work } = ok(dep('workContext')(await targetFolder(path, extra)), 'work_context');
-      return workText(tree, work);
+    async handler({ path, sessionId }, extra) {
+      const { tree, work } = ok(dep('workContext')(await targetPlace(path, extra, sessionId)), 'work_context');
+      return workText(tree, work, dep('linkStatuses')());
+    },
+  },
+
+  {
+    name: 'refresh_links',
+    description: 'Ask GitHub, GitLab and Jira how the links saved with this git worktree stand now, save it, and return them with their statuses. Use it whenever the user asks for the status of the MR, the PR or the task, whether it is merged, or to refresh, update or pull the statuses. It uses gh, glab and the tokens in Settings; what it could not ask it says.',
+    schema: {
+      path: z.string().optional().describe('Absolute path of the tree. Omit for the one this session was started in.'),
+      sessionId: z.string().optional().describe('Session UUID, for the tree another session works in.'),
+    },
+    async handler({ path, sessionId }, extra) {
+      const folder = await targetPlace(path, extra, sessionId);
+      const { problems } = ok(await dep('refreshLinks')(folder), 'refresh_links');
+      const { tree, work } = ok(dep('workContext')(folder), 'refresh_links');
+      return [workText(tree, work, dep('linkStatuses')()), ...problemLines(problems)].join('\n');
+    },
+  },
+
+  {
+    name: 'list_links',
+    description: 'Every task and merge or pull request saved in WootonPad, by worktree, across all projects, with the status each had when last seen. Local, instant and cheap: the first thing to call for "what MRs do I have", "what is open", "what is waiting for a merge". refresh: true asks GitHub, GitLab and Jira first.',
+    schema: {
+      kind: z.enum(['all', 'requests', 'tasks']).optional().describe('"requests" for merge and pull requests, "tasks" for the tracker\'s. Default all.'),
+      unfinished: z.boolean().optional().describe('Leave out what is merged, closed or done. One whose status is not known stays.'),
+      search: z.string().optional().describe('Case-insensitive filter over the worktree\'s path, branch and label, and the links\' numbers and titles.'),
+      refresh: z.boolean().optional().describe('Bring the statuses up to date first. Slower: use it when the user wants them current.'),
+    },
+    async handler({ kind = 'all', unfinished, search, refresh }) {
+      const needle = String(search || '').trim().toLowerCase();
+      const pick = () => {
+        const statuses = dep('linkStatuses')();
+        return dep('linkedTrees')().map(({ tree, work }) => {
+          const whole = !needle || `${tree.path} ${tree.branch} ${tree.alias}`.toLowerCase().includes(needle);
+          const wanted = (id, label, url) => (whole || `${label} ${url} ${statuses[id]?.title || ''}`.toLowerCase().includes(needle))
+            && !(unfinished && ['merged', 'closed', 'done'].includes(statuses[id]?.state));
+          return { tree, work: {
+            tasks: kind === 'requests' ? [] : work.tasks.filter(t => wanted(t.key, t.key, t.url)),
+            links: kind === 'tasks' ? [] : work.links.filter(l => l.kind === 'request' && wanted(statusId(l.url), l.label, l.url)),
+          } };
+        }).filter(({ work }) => work.tasks.length || work.links.length);
+      };
+      let found = pick();
+      let problems = [];
+      if (refresh && found.length) {
+        ({ problems } = ok(await dep('refreshTreeLinks')(found.map(f => f.tree)), 'list_links'));
+        found = pick();
+      }
+      if (!found.length) return ['No saved links match.', ...problemLines(problems)].join('\n');
+      const statuses = dep('linkStatuses')();
+      const shown = found.slice(0, MAX_ROWS);
+      const blocks = shown.map(({ tree, work }) => workText(tree, work, statuses).split('\n').filter(line => !line.startsWith('no ')).join('\n'));
+      if (found.length > shown.length) blocks.push(`… and ${found.length - shown.length} more worktrees`);
+      if (problems.length) blocks.push(problemLines(problems).join('\n'));
+      return blocks.join('\n\n');
     },
   },
 
@@ -764,31 +854,32 @@ const SPECS = [
 
   {
     name: 'set_worktree_alias',
-    description: 'Label a git working tree with what is being worked on in it now, e.g. "DEV-123 Change button color". This is what the user means by giving a worktree a label, alias or name: it shows under the folder\'s name in WootonPad\'s lists, and the folder and the branch keep theirs. Set it when a tree is switched to another task. Works for the main tree too. An empty alias takes the label off.',
+    description: 'Label a git working tree with what is being worked on in it now, e.g. "DEV-123 Change button color". This is what the user means by giving a worktree a label, alias or name: it shows under the folder\'s name in WootonPad\'s lists, and the folder and the branch keep theirs. Set it when a tree is switched to another task. Works for the main tree too, and for a group session, whose label is its group\'s. An empty alias takes the label off.',
     schema: {
       alias: z.string().describe('What is being worked on there, under about 60 characters; "" to remove.'),
       path: z.string().optional().describe('Absolute path of the tree. Omit for the one this session was started in; give it when the work is in another tree.'),
     },
     async handler({ alias, path }, extra) {
-      const { tree } = ok(dep('setWorktreeAlias')(await targetFolder(path, extra), alias), 'set_worktree_alias');
+      const { tree } = ok(dep('setWorktreeAlias')(await targetPlace(path, extra), alias), 'set_worktree_alias');
       return tree.alias ? `${projectRef(tree.path)} is labelled ${quoted(tree.alias)}.` : `${projectRef(tree.path)} has no label now.`;
     },
   },
 
   {
     name: 'link_work',
-    description: 'Attach links to this git worktree, or take them off: its Jira tasks, its merge requests. They show in the session\'s header, and every session in the worktree gets them from work_context. Call it when the user names the task or its request, or a request is opened; one opened with glab or gh is saved by itself. A branch can have several.',
+    description: 'Attach links to this git worktree, or take them off: its Jira tasks, its merge requests, any page. This is what the user means by adding, saving, attaching or pinning a link, task or MR — to the session, the worktree, the tree, the branch or just "here": links are always kept with the worktree. In a group session they are the whole group\'s: leave path out, and do not save them with its projects one by one. They show in the session\'s header, and every session in the worktree gets them from work_context. Call it too when the user names the task or its request, or a request is opened; one opened with glab or gh is saved by itself. A branch can have several.',
     schema: {
       add: z.array(z.string()).optional().describe('Web addresses to save. A task\'s number (DEV-123) or a request\'s in this repository (!42) will do too.'),
       remove: z.array(z.string()).optional().describe('Saved addresses to drop, as work_context gives them.'),
       path: z.string().optional().describe('Absolute path of the tree the branch is checked out in. Omit for the one this session was started in; give it when the work is in another tree.'),
+      sessionId: z.string().optional().describe('Session UUID, for the tree another session works in.'),
     },
-    async handler({ add, remove, path }, extra) {
+    async handler({ add, remove, path, sessionId }, extra) {
       if (!add?.length && !remove?.length) throw new Error('nothing to add or remove');
-      const folder = await targetFolder(path, extra);
+      const folder = await targetPlace(path, extra, sessionId);
       ok(dep('setWorkLinks')(folder, { add: add || [], remove: remove || [] }), 'link_work');
       const { tree, work } = ok(dep('workContext')(folder), 'link_work');
-      return workText(tree, work);
+      return workText(tree, work, dep('linkStatuses')());
     },
   },
 
@@ -1030,6 +1121,7 @@ const READ_ONLY_TOOLS = new Set([
   'list_projects', 'list_sessions', 'read_session', 'read_sessions', 'peek_active_sessions', 'search_sessions',
   'list_groups', 'git_status', 'unpushed_work', 'account_limits', 'list_todos', 'todo_agenda',
   'list_project_files', 'read_project_file', 'list_containers', 'list_worktrees', 'work_context',
+  'refresh_links', 'list_links',
 ]);
 
 /** One parameter row, from the JSON Schema zod derives for a tool's input. */
@@ -1144,7 +1236,12 @@ you are in. None of them needs an id.
 
 A worktree has links of its own — Jira tasks, merge requests. When the user says
 "the links", "the task" or "the MR" of this worktree, they mean these:
-work_context reads them, link_work saves and removes them.
+work_context reads them, link_work saves and removes them, refresh_links asks how
+they stand now. Links are kept with the worktree — in a group session, with the
+group — never with a session: asked to
+add or save a link "to the session", "to the tree" or "here", call link_work.
+list_links has the saved ones of every project; for questions about merge
+requests start there, and go to GitLab or GitHub only when asked to by name.
 
 Sessions are written @session:<uuid> and projects @project:<absolute path>;
 pass the bare uuid or path to a tool. A session you start works on its own in
@@ -1185,13 +1282,18 @@ function externalMcpServer(policy, confirm) {
 
 // What a session needs for its own place of work. Every session gets these; the
 // rest — other sessions, starting agents — only with Buddy MCP.
-const SESSION_TOOLS = ['work_context', 'link_work', 'set_worktree_alias', 'list_worktrees', 'rename_session'];
+const SESSION_TOOLS = ['work_context', 'link_work', 'refresh_links', 'set_worktree_alias', 'list_worktrees', 'rename_session'];
 
 const SESSION_INSTRUCTIONS = `WootonPad, the app this session runs in, keeps links with a git worktree: its
 Jira tasks and its merge or pull requests. When the user says "the links", "the
 task" or "the MR" of this worktree, they mean these: work_context reads them,
-link_work saves and removes them. Save the ones the user gives you and the ones
-you open. set_worktree_alias labels the worktree, rename_session titles this
+link_work saves and removes them, refresh_links asks GitHub, GitLab and Jira how
+they stand now. Links are kept with the worktree, never with a session — in a group session,
+with the group, which these tools then mean when no path is given: when the
+user asks to add, save or attach a link, in any words — "to the session", "to the
+tree", "here" — call link_work. Save the ones the user gives you and the ones you
+open. Asked for a status, call refresh_links before any other way of finding out,
+unless they name GitLab, GitHub or Jira as the place to look. set_worktree_alias labels the worktree, rename_session titles this
 session.`;
 
 /**
@@ -1205,7 +1307,7 @@ async function sessionMcpServer(policy) {
     name: 'wooton',
     version: '1.0.0',
     instructions: SESSION_INSTRUCTIONS,
-    // Five small ones. Behind tool search a question about "the links" never
+    // Six small ones. Behind tool search a question about "the links" never
     // got as far as looking for them.
     alwaysLoad: true,
     tools: SPECS.filter(s => SESSION_TOOLS.includes(s.name) && policy[s.name] !== 'off')

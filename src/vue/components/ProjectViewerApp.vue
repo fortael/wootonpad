@@ -439,6 +439,14 @@
           </template>
         </template>
 
+        <!-- ── LINKS TAB ─────────────────────────────────────────────
+             The tasks and requests of the tree picked in the tab row: what a
+             session's side panel shows, without a session open. -->
+        <template v-else-if="activeTab === 'links'">
+          <WorkLinks v-if="viewedTree" class="pv-links" :project-path="viewedPath" />
+          <div v-else class="pv-empty">Links are kept with a git branch, and this folder is not a git repository.</div>
+        </template>
+
         <!-- ── STATS TAB ─────────────────────────────────────────────
              Tokens and plan-limit share of this project alone, worktrees
              included — the same view the account page has, pinned to it. -->
@@ -581,6 +589,8 @@ import ProjectAvatar from './ProjectAvatar.vue';
 import ViewerContentApp from './ViewerContentApp.vue';
 import SessionCard from './SessionCard.vue';
 import UsageStats from './UsageStats.vue';
+import WorkLinks from './WorkLinks.vue';
+import { workRows } from '../../../work-links.js';
 // Aliased: this file already has a `sessionTitle` of its own in the template.
 import { sessionTitle as titleOfSession } from '../session-title.js';
 
@@ -589,6 +599,7 @@ const TABS = computed(() => [
   { id: 'commits', label: unpushedCount.value ? `Commits (${unpushedCount.value})` : 'Commits' },
   { id: 'files', label: 'Files' },
   { id: 'sessions', label: liveSessions.value.length ? `Sessions (${liveSessions.value.length})` : 'Sessions' },
+  { id: 'links', label: linkCount.value ? `Links (${linkCount.value})` : 'Links' },
   { id: 'stats', label: 'Stats' },
   { id: 'agents', label: 'Agent files' },
   { id: 'terminal', label: 'Terminal' },
@@ -610,6 +621,10 @@ const takenBranches = computed(() => Object.fromEntries(worktrees.value
   .filter(t => t.projectPath !== viewedPath.value && t.tree?.branch)
   .map(t => [t.tree.branch, treeName(t)])));
 const viewedPath = ref('');
+/** The tree on screen as git has it; null outside a repository. */
+const viewedTree = computed(() => worktrees.value.find(t => t.projectPath === viewedPath.value)?.tree || null);
+const linkCount = computed(() => (viewedTree.value
+  ? workRows(viewedTree.value, { base: store.taskBaseUrl, gitlab: store.gitlabBaseUrl }).length : 0));
 const detail = ref(null);
 const loading = ref(false);
 const activeTab = ref('overview');

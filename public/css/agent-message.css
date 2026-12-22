@@ -58,11 +58,10 @@
 .sbx-sdk__body .jsonl-entry > .sbx-agentmsg { margin-inline: calc(-1 * var(--space-4)); }
 
 /* A skill's instructions are a row in the run of calls, like a Read. */
-.jsonl-toolgroup > .sbx-agentmsg { border-width: 0; border-radius: 0; }
-.jsonl-toolgroup > * + .sbx-agentmsg { border-top-width: 1px; }
-.jsonl-toolgroup > .sbx-agentmsg > .sbx-agentmsg__head { padding: 5px var(--space-4); }
-.jsonl-toolgroup > .sbx-agentmsg > .sbx-agentmsg__head > .sb-icon:first-child { display: none; }
-.jsonl-toolgroup .sbx-agentmsg__label { color: var(--text-link); font-weight: var(--weight-semibold); }
+.jsonl-toolgroup > .sbx-agentmsg { border: 0; border-radius: var(--radius-sm); }
+.jsonl-toolgroup > .sbx-agentmsg > .sbx-agentmsg__head { padding: 3px var(--space-2); }
+.jsonl-toolgroup .sbx-agentmsg__label { color: var(--text-secondary); }
+.jsonl-toolgroup .sbx-agentmsg__preview { font-style: normal; }
 
 /* Where the conversation was compacted: a mark like .jsonl-stopped that opens
    to what it was compacted into. */
@@ -83,7 +82,8 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 0 var(--space-4) 5px;
+  /* Under the row's label, past its icon. */
+  padding: 0 var(--space-2) 4px calc(14px + 2 * var(--space-2));
   color: var(--text-tertiary);
   font-size: var(--text-2xs);
 }

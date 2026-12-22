@@ -77,6 +77,8 @@
 
   /* Status */
   --status-running: var(--green-500);
+  /* A task being reviewed or tested. Browner than --orange-*, which waits on you. */
+  --work-review: #cf8a4c;
   --status-idle: var(--gray-400);
   --status-warning: var(--amber-500);
   --status-danger: var(--red-500);
@@ -1180,9 +1182,24 @@ body { display: flex; flex-direction: column; }
   mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
 }
 
-/* Shown on hover, the buttons get their room from the name. */
-.project-header:hover,
-.project-header:focus-within { padding-right: 124px; }
+.project-header-line {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* Buttons shown on hover lie over the end of the row. The row stays as it is
+   and fades out under them, whatever is behind it. */
+.project-header:is(:hover, :focus-within) > .project-header-line,
+.worktree-header:is(:hover, :focus-within) .sbx-treename__line,
+.project-tree:not(:has(.sbx-treename__edit)):is(:hover, :focus-within) > .project-tree__line,
+.project-item:hover .session-summary {
+  --covered: calc(var(--buttons, 4) * (var(--hit-xs) + var(--space-1)));
+  -webkit-mask-image: linear-gradient(to left, transparent var(--covered), #000 calc(var(--covered) + 16px));
+  mask-image: linear-gradient(to left, transparent var(--covered), #000 calc(var(--covered) + 16px));
+}
 
 /* The header's buttons float over the end of the row, so hidden they take no
    width. */
@@ -1366,7 +1383,18 @@ body { display: flex; flex-direction: column; }
   font-weight: var(--weight-regular);
 }
 .sbx-treename__ref { flex: 0 1000 auto; }
-.sbx-treename__links {
+.sbx-treemarks {
+  flex: none;
+  max-width: 60%;
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: var(--space-1);
+  min-width: 0;
+  margin-left: auto;
+  padding-left: var(--space-1);
+}
+.sbx-treemarks__links {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -1376,6 +1404,20 @@ body { display: flex; flex-direction: column; }
   font-size: calc(10.5px * var(--ui-scale));
   font-weight: var(--weight-regular);
 }
+/* How its task and its request stand, beside the name. The colours are the
+   panel's: .sbx-work__status. */
+.sbx-treemarks .sbx-work__status {
+  align-self: center;
+  flex: 0 1 auto;
+  gap: 3px;
+  min-width: 0;
+  max-width: 118px;
+  padding: 0 6px;
+  font-size: calc(10px * var(--ui-scale));
+  line-height: 1.6;
+}
+/* A word long: cut, it says nothing. */
+.sbx-treemarks .sbx-work__status.is-request { flex: none; }
 /* Smaller than the name and clear of it: the two are different things, and at
    one size on touching lines they read as a paragraph. */
 .sbx-treename__label {
@@ -1392,15 +1434,17 @@ body { display: flex; flex-direction: column; }
 .sbx-treename__input { flex: 1; min-width: 0; height: var(--hit-xs); font-size: var(--text-2xs); }
 /* The picker shows the same glyph a line below. */
 .worktree-header:has(.sbx-treename__edit) .worktree-branch-icon,
-.project-tree:has(.sbx-treename__edit) > .sbx-glyph { visibility: hidden; }
+.project-tree:has(.sbx-treename__edit) .project-tree__line > .sbx-glyph { visibility: hidden; }
 /* The label needs the row's whole width while it is typed. */
 .worktree-header:has(.sbx-treename__edit) .worktree-actions,
-.project-tree:has(.sbx-treename__edit) > :not(.sbx-glyph, .sbx-treename) { display: none !important; }
+.project-tree:has(.sbx-treename__edit) > .project-tree__actions,
+.project-tree:has(.sbx-treename__edit) .project-tree__line > :not(.sbx-glyph, .sbx-treename) { display: none !important; }
 .worktree-header:has(.sbx-treename__edit) { align-items: flex-start; }
 .worktree-header .sbx-treename:has(.sbx-treename__edit) .sbx-treename__ref { display: none; }
 
-/* No width until the row is pointed at: the name has the whole of it. */
-.worktree-actions { display: none; flex-shrink: 0; }
+/* Over the end of the row, and only when it is pointed at. */
+.worktree-header { position: relative; }
+.worktree-actions { position: absolute; top: calc(var(--turn) - var(--hit-xs) / 2); right: var(--space-2); display: none; gap: var(--space-1); }
 .worktree-header:hover .worktree-actions,
 .worktree-header:focus-within .worktree-actions { display: flex; }
 .worktree-actions button { opacity: 0.7; }
@@ -1675,6 +1719,16 @@ body { display: flex; flex-direction: column; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.session-place {
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: calc(10.5px * var(--ui-scale));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-marks.sbx-treemarks { display: flex; max-width: none; margin: var(--space-1) 0; padding-left: 0; }
 
 .session-meta {
   font-size: var(--text-2xs);
@@ -3036,7 +3090,7 @@ body { display: flex; flex-direction: column; }
   border: 1px solid color-mix(in srgb, var(--indigo-400) 12%, transparent);
 }
 
-/* Tool block rendering (bullet + indented content) */
+/* Tool block rendering (icon + indented content) */
 .jsonl-tool-block {
   margin: 1px 0;
 }
@@ -3049,9 +3103,11 @@ body { display: flex; flex-direction: column; }
   padding: 2px 0;
 }
 
-.jsonl-tool-bullet {
-  font-size: var(--text-2xs);
+.jsonl-tool-icon {
+  display: inline-flex;
+  align-self: center;
   flex-shrink: 0;
+  color: var(--text-tertiary);
 }
 
 .jsonl-tool-name {
@@ -3102,26 +3158,30 @@ body { display: flex; flex-direction: column; }
   overflow-y: auto;
 }
 
-.jsonl-tool-diff {
+/* An Edit or a Write, opened — makeDiff in message-render.js. */
+.jsonl-diff {
+  max-height: 420px;
+  overflow-y: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--surface-app);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  line-height: var(--leading-normal);
-  margin: 0;
-  max-height: 200px;
-  overflow-y: auto;
+  line-height: 1.55;
 }
-
-.jsonl-diff-del {
-  color: var(--diff-deleted);
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.jsonl-diff-add {
-  color: var(--diff-added);
-  white-space: pre-wrap;
-  word-break: break-all;
-}
+/* Lines between two places in the file are left out. */
+.jsonl-diff__hunk + .jsonl-diff__hunk { border-top: 1px dashed var(--border-default); }
+.jsonl-diff__line { display: grid; grid-template-columns: 2ch minmax(0, 1fr); color: var(--text-secondary); }
+.jsonl-diff.is-numbered .jsonl-diff__line { grid-template-columns: 5ch 5ch 2ch minmax(0, 1fr); }
+.jsonl-diff:not(.is-numbered) .jsonl-diff__no { display: none; }
+.jsonl-diff__no { padding-right: 1ch; color: var(--text-disabled); text-align: right; user-select: none; }
+.jsonl-diff__sign { text-align: center; user-select: none; }
+.jsonl-diff__text { padding-right: var(--space-2); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+.jsonl-diff__line.is-added { background: color-mix(in srgb, var(--diff-added) 13%, transparent); color: var(--text-primary); }
+.jsonl-diff__line.is-deleted { background: color-mix(in srgb, var(--diff-deleted) 12%, transparent); color: var(--text-primary); }
+.is-added > .jsonl-diff__sign { color: var(--diff-added); }
+.is-deleted > .jsonl-diff__sign { color: var(--diff-deleted); }
+.jsonl-diff__more { padding: 4px var(--space-3); color: var(--text-tertiary); font-size: var(--text-2xs); }
 
 .jsonl-tool-content .jsonl-tool-result {
   margin-top: var(--space-2);
@@ -3158,13 +3218,13 @@ body { display: flex; flex-direction: column; }
 }
 
 .jsonl-tool-cmd-block::-webkit-scrollbar,
-.jsonl-tool-diff::-webkit-scrollbar,
+.jsonl-diff::-webkit-scrollbar,
 .jsonl-tool-content::-webkit-scrollbar { width: 4px; height: 4px; }
 .jsonl-tool-cmd-block::-webkit-scrollbar-track,
-.jsonl-tool-diff::-webkit-scrollbar-track,
+.jsonl-diff::-webkit-scrollbar-track,
 .jsonl-tool-content::-webkit-scrollbar-track { background: transparent; }
 .jsonl-tool-cmd-block::-webkit-scrollbar-thumb,
-.jsonl-tool-diff::-webkit-scrollbar-thumb,
+.jsonl-diff::-webkit-scrollbar-thumb,
 .jsonl-tool-content::-webkit-scrollbar-thumb { background: var(--border-default); border-radius: 2px; }
 
 .jsonl-toggle {
@@ -4528,8 +4588,13 @@ body.hide-avatars .grid-card-avatar {
 }
 .project-tree:hover { background: var(--surface-card-hover); color: var(--text-primary); }
 .project-tree.active { background: var(--surface-selected); color: var(--text-primary); }
-.project-tree .sbx-treename { flex: 1 1 auto; }
-.project-tree > .sb-icon { flex: none; }
+.project-tree__line { flex: 1; display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.project-tree__line .sbx-treename { flex: 1 1 auto; }
+.project-tree__line > .sb-icon { flex: none; }
+.project-tree,
+.project-item { --buttons: 3; }
+.project-tree { position: relative; }
+.project-tree__actions { position: absolute; top: 0; bottom: 0; right: var(--space-3); display: flex; align-items: center; gap: var(--space-1); }
 .project-tree__spacer { flex: 0 0 var(--space-1); }
 .project-tree__count { color: var(--text-disabled); font-size: var(--text-2xs); }
 .project-tree__new {
@@ -4547,9 +4612,12 @@ body.hide-avatars .grid-card-avatar {
 .project-tree:hover .project-tree__new,
 .project-tree__new.is-shown { display: inline-flex; }
 
-/* Hidden from the sessions list: still here, to be brought back. */
+/* Hidden from the sessions list: still here, to be brought back. Its button
+   is always there, and last, so that the others do not push it. */
+.project-tree.is-hidden .project-tree__new.is-shown { order: 1; }
+.project-tree.is-hidden .project-tree__line { padding-right: calc(var(--hit-xs) + var(--space-1)); }
 .project-tree.is-hidden .sbx-treename,
-.project-tree.is-hidden > .sb-icon { opacity: 0.45; }
+.project-tree.is-hidden .project-tree__line > .sb-icon { opacity: 0.45; }
 
 .project-env-new { color: var(--status-warning); }
 .project-env-clean { color: var(--text-disabled); }
@@ -5220,6 +5288,9 @@ body.hide-avatars .grid-card-avatar {
 .pv-tab-body > * {
   flex-shrink: 0;
 }
+/* One more tab than fits a narrow page: the row scrolls rather than wraps. */
+.pv-filtertabs .sbx-filtertabs__tab { flex-shrink: 0; white-space: nowrap; }
+.pv-links { width: 100%; max-width: 680px; }
 
 /* ── Git toolbar ────────────────────────────────────────────────── */
 .pv-git-toolbar {

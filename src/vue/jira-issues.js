@@ -9,6 +9,7 @@
 
 import { taskState } from '../../link-status.js';
 import { taskUrl } from '../../work-links.js';
+import { isDueDate } from '../../todo-due.js';
 
 const KEY = /^[A-Z][A-Z0-9_]+-[1-9]\d*$/;
 const MAX_NODES = 5000;
@@ -47,18 +48,95 @@ function person(value) {
   return value.displayName || value.display_name || value.name || undefined;
 }
 
+const fieldsOf = node => (node.fields && typeof node.fields === 'object' ? node.fields : node);
+const oneLine = value => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
+const nameOf = value => oneLine(typeof value === 'string' ? value : value?.name);
+
+function statusOf(f) {
+  const text = nameOf(f.status);
+  return text ? { text, state: taskState(f.status) } : null;
+}
+
+/** High by its name or by its icon's file: the name is in the site's language. */
+function priorityOf(f) {
+  const text = nameOf(f.priority);
+  if (!text) return undefined;
+  const icon = /\/([a-z]+)[^/]*\.\w+(?:\?.*)?$/i.exec(f.priority.iconUrl || f.priority.icon_url || '')?.[1] || '';
+  const high = [text, icon].some(word => /^(highest|high|critical|blocker|urgent)$/i.test(word));
+  return { text, high };
+}
+
+/**
+ * The sprint is a custom field, `customfield_` and a number of the site's own,
+ * so it is known by its shape. An issue keeps its past sprints: the running one
+ * counts, or else the one to come.
+ */
+function sprintOf(f) {
+  const sprints = Object.values(f).find(v => Array.isArray(v) && v.length
+    && v.every(s => s && typeof s === 'object' && s.name && s.state && ('boardId' in s || 'originBoardId' in s))) || [];
+  const at = state => sprints.find(s => String(s.state).toLowerCase() === state);
+  return oneLine((at('active') || at('future'))?.name) || undefined;
+}
+
+/** The issues it hangs on: its parent, then its links, in the site's own words. */
+function relatedOf(f, link) {
+  const related = [];
+  const add = (node, how) => {
+    if (!node || typeof node !== 'object' || !KEY.test(node.key || '')) return;
+    const own = fieldsOf(node);
+    related.push({ key: node.key, url: link(node), how, summary: oneLine(own.summary), status: statusOf(own) });
+  };
+  add(f.parent, 'Parent');
+  for (const { type, inwardIssue, outwardIssue } of Array.isArray(f.issuelinks) ? f.issuelinks.filter(Boolean) : []) {
+    const how = oneLine(outwardIssue ? type?.outward : type?.inward) || 'linked';
+    add(outwardIssue || inwardIssue, how[0].toUpperCase() + how.slice(1));
+  }
+  return related;
+}
+
+/** The last thing said about it. */
+function commentOf(f) {
+  const all = Array.isArray(f.comment?.comments) ? f.comment.comments : Array.isArray(f.comments) ? f.comments : [];
+  const last = all.filter(c => c && c.body)
+    .map(c => ({ ...c, at: Date.parse(c.created) || 0 }))
+    .reduce((a, b) => (a && a.at > b.at ? a : b), null);
+  const text = last && plainText(typeof last.body === 'object' ? documentText(last.body) : last.body);
+  return text ? { by: person(last.author) || '', at: last.at, text } : undefined;
+}
+
+/** What not every answer carries, left out rather than empty. */
+function extras(f, link) {
+  const due = String(f.duedate || f.due_date || '').slice(0, 10);
+  const subtasks = Array.isArray(f.subtasks) ? f.subtasks.filter(Boolean) : [];
+  const files = [f.attachment, f.attachments].find(Array.isArray)?.length;
+  const related = relatedOf(f, link);
+  const all = {
+    type: nameOf(f.issuetype || f.issue_type) || undefined,
+    priority: priorityOf(f),
+    due: isDueDate(due) ? due : undefined,
+    sprint: sprintOf(f),
+    subtasks: subtasks.length
+      ? { done: subtasks.filter(s => statusOf(fieldsOf(s))?.state === 'done').length, all: subtasks.length }
+      : undefined,
+    files: files || undefined,
+    related: related.length ? related : undefined,
+    comment: commentOf(f),
+  };
+  return Object.fromEntries(Object.entries(all).filter(([, value]) => value !== undefined));
+}
+
 function issueFrom(node, link) {
-  const f = node.fields && typeof node.fields === 'object' ? node.fields : node;
-  const status = typeof f.status === 'string' ? f.status : f.status?.name;
+  const f = fieldsOf(node);
   const text = f.description && typeof f.description === 'object' ? documentText(f.description) : f.description;
   return {
     key: node.key,
     url: link(node),
-    summary: typeof f.summary === 'string' ? f.summary.replace(/\s+/g, ' ').trim() : '',
-    status: status ? { text: status, state: taskState(f.status) } : null,
+    summary: oneLine(f.summary),
+    status: statusOf(f),
     assignee: person(f.assignee),
     reporter: person(f.reporter),
     text: text ? plainText(text) : '',
+    ...extras(f, link),
   };
 }
 
@@ -86,7 +164,11 @@ function linker(input, base) {
  * @param {object} [input]  what the call was given
  * @param {string} [base]  the tracker's address from Settings
  * @returns {{ key: string, url: string, summary: string, status: {text: string, state: string}|null,
- *   assignee?: string|null, reporter?: string|null, text: string }[]}
+ *   assignee?: string|null, reporter?: string|null, text: string, type?: string,
+ *   priority?: {text: string, high: boolean}, due?: string, sprint?: string,
+ *   subtasks?: {done: number, all: number}, files?: number,
+ *   related?: {key: string, url: string, how: string, summary: string, status: object|null}[],
+ *   comment?: {by: string, at: number, text: string} }[]}
  */
 export function issuesIn(text, input, base = '') {
   let root;

@@ -317,6 +317,7 @@ import ModSurface from './ModSurface.vue';
 import { mcpActivity } from '../mcp-tools.js';
 import PlanCard from './PlanCard.vue';
 import ChangesCard from './ChangesCard.vue';
+import { patchOf } from '../edit-diff.js';
 import { mergeCards } from '../../../turn-changes.js';
 import RemoteControl from './RemoteControl.vue';
 import { draftText, setDraftText, draftFiles, setDraftFiles, isStrayTyping } from '../drafts.js';
@@ -1089,7 +1090,7 @@ function handle(message) {
       // Carried as a pair: whether the call failed is as much a part of the
       // answer as the text of it, and the row has to be able to say so
       // whichever path renders it.
-      const answer = { content: item.content, isError: item.isError };
+      const answer = { content: item.content, isError: item.isError, patch: patchOf(message.tool_use_result) };
       if (!settleTool(item.toolUseId, answer)) {
         toolResults.set(item.toolUseId, answer);
       }
@@ -2576,7 +2577,7 @@ async function followElsewhere() {
     const blocks = entry.message?.content;
     if (entry.type !== 'user' || !Array.isArray(blocks)) return entry;
     const left = blocks.filter(b => b?.type !== 'tool_result'
-      || !settleTool(b.tool_use_id, { content: b.content || '', isError: b.is_error === true }));
+      || !settleTool(b.tool_use_id, { content: b.content || '', isError: b.is_error === true, patch: patchOf(entry.toolUseResult) }));
     return left.length === blocks.length ? entry : { ...entry, message: { ...entry.message, content: left } };
   });
   // Read against the file before drawing: plan calls are taken out of the rows.

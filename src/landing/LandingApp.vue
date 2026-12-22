@@ -32,7 +32,7 @@
         <h1 class="lp-title">Wooton Pad</h1>
         <p class="lp-tagline">The session manager for Claude Code</p>
         <div class="lp-cta">
-          <a class="lp-btn-primary" href="https://github.com/dabbleton/wootonpad/releases" target="_blank" rel="noopener">
+          <a class="lp-btn-primary" :href="LATEST_RELEASE" target="_blank" rel="noopener">
             Download
           </a>
           <a class="lp-btn-secondary" href="https://github.com/dabbleton/wootonpad" target="_blank" rel="noopener">
@@ -47,8 +47,18 @@
       </div>
     </header>
 
-    <!-- ── INTERACTIVE DEMO ──────────────────────────────────── -->
-    <section class="lp-demo-section">
+    <!-- ── PAGE TABS ──────────────────────────────────────────
+         Links, so either page can be sent to somebody. -->
+    <nav class="lp-tabs" aria-label="Pages">
+      <a href="#overview" :aria-current="page === 'overview' ? 'page' : null">Overview</a>
+      <a href="#mcp" :aria-current="page === 'mcp' ? 'page' : null">Styled MCP responses</a>
+    </nav>
+
+    <McpShowcase v-if="page === 'mcp'" />
+
+    <!-- ── INTERACTIVE DEMO ────────────────────────────────────
+         Hidden rather than removed: it keeps what was opened in it. -->
+    <section v-show="page === 'overview'" class="lp-demo-section">
       <div class="lp-section-inner">
         <h2 class="lp-section-title">Try the real interface</h2>
         <p class="lp-section-subtitle lp-demo-subtitle">
@@ -281,7 +291,7 @@
          about — the same ones the demo window mounts, on the same mock data —
          followed by a compact grid for everything that does not need a
          picture to be understood. -->
-    <section class="lp-features">
+    <section v-show="page === 'overview'" class="lp-features">
       <div class="lp-section-inner">
         <h2 class="lp-section-title">Everything Claude Code needs</h2>
         <p class="lp-section-subtitle">
@@ -483,24 +493,29 @@
               <svg width="20" height="20" viewBox="0 0 814 1000" fill="currentColor"><path d="M788.1 340.9c-5.8 4.5-108.2 62.2-108.2 190.5 0 148.4 130.3 200.9 134.2 202.2-.6 3.2-20.7 71.9-68.7 141.9-42.8 61.6-87.5 123.1-155.5 123.1s-85.5-39.5-164-39.5c-76 0-103.7 40.8-165.9 40.8s-105-36.8-162.1-124.3C46.7 740.3 0 599.1 0 517.8c0-220.1 144.4-336.6 284.1-336.6 75.2 0 137.7 49.3 184.8 49.3 44.9 0 115.1-52.3 200.4-52.3zM518.3 15.3c28.5-35.3 50-84.2 50-133.1 0-6.7-.6-13.3-1.9-19.3-47.7 1.9-104.8 31.9-138.8 71.5-26.2 30.3-52.2 79.2-52.2 128.7 0 7.4 1.3 14.7 1.9 17.1 3.2.5 8.4 1.3 13.6 1.3 43.5 0 98.9-28.9 127.4-66.2z"/></svg>
               macOS
             </div>
-            <a class="lp-dl-btn" href="https://github.com/dabbleton/wootonpad/releases" target="_blank" rel="noopener">Download .dmg</a>
-            <p class="lp-install-note">arm64 + x64 universal</p>
+            <a class="lp-dl-btn" :href="files.mac?.url || LATEST_RELEASE">Download .dmg</a>
+            <p class="lp-install-note"><template v-if="files.mac">{{ files.mac.version }} · </template>Apple Silicon</p>
           </div>
           <div class="lp-install-card">
             <div class="lp-install-platform">
               <svg width="20" height="20" viewBox="0 0 88 88" fill="currentColor"><path d="M0 0h42v42H0V0zm4 4h34v34H4V4zm42-4h42v42H46V0zm4 4h34v34H50V4zM0 46h42v42H0V46zm4 4h34v34H4V50zm42-4h42v42H46V46zm4 4h34v34H50V50z"/></svg>
               Windows
             </div>
-            <a class="lp-dl-btn" href="https://github.com/dabbleton/wootonpad/releases" target="_blank" rel="noopener">Download .exe</a>
-            <p class="lp-install-note">NSIS installer</p>
+            <a class="lp-dl-btn" :href="files.windows?.url || LATEST_RELEASE">Download .exe</a>
+            <p class="lp-install-note"><template v-if="files.windows">{{ files.windows.version }} · </template>x64 + arm64 installer</p>
           </div>
           <div class="lp-install-card">
             <div class="lp-install-platform">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M20.581 19.049c-.55-.446-.336-1.431-.907-1.917.553-3.365-.997-6.331-2.845-8.232a9.286 9.286 0 0 0-6.636-2.736 9.65 9.65 0 0 0-2.108.234C4.924 7.086 2 10.006 2 13.5c0 3.866 3.134 7 7 7 .295 0 .585-.019.87-.055 1.5.35 3.17.55 4.13.65.96.101 3.001.51 4.001-.24 0 0 .5-.5 1-.5s1 .5 1.5.5 1-.5 1.5-.5.5.5.5.5c0 0-.97-1.857-.92-1.806zM9 19.5c-3.309 0-6-2.691-6-6s2.691-6 6-6 6 2.691 6 6-2.691 6-6 6z"/></svg>
               Linux
             </div>
-            <a class="lp-dl-btn" href="https://github.com/dabbleton/wootonpad/releases" target="_blank" rel="noopener">Download .AppImage</a>
-            <p class="lp-install-note">AppImage + .deb</p>
+            <a class="lp-dl-btn" :href="files.appImage?.url || LATEST_RELEASE">Download .AppImage</a>
+            <p class="lp-install-note">
+              <template v-if="files.appImage">{{ files.appImage.version }} · </template>x64 · also
+              <a :href="files.deb?.url || LATEST_RELEASE">.deb</a>, for arm64
+              <a :href="files.appImageArm?.url || LATEST_RELEASE">.AppImage</a> and
+              <a :href="files.debArm?.url || LATEST_RELEASE">.deb</a>
+            </p>
           </div>
         </div>
         <p class="lp-install-prereq">Requires <a href="https://docs.anthropic.com/en/docs/claude-code/getting-started" target="_blank" rel="noopener">Claude Code CLI</a> to be installed.</p>
@@ -536,6 +551,8 @@ import { store } from '../vue/store.js';
 import { setSidePanelTab } from '../vue/side-panel-tabs.js';
 
 import SbIcon from '../vue/components/SbIcon.vue';
+import McpShowcase from './McpShowcase.vue';
+import { LATEST_RELEASE, latestFiles, loadLatestFiles } from './downloads.js';
 import { FOCUS_LEVELS } from '../vue/board-focus.js';
 import TopNavApp from '../vue/components/TopNavApp.vue';
 import CollapsedRailApp from '../vue/components/CollapsedRailApp.vue';
@@ -575,6 +592,19 @@ const iconUrl = 'icon.png';
 
 // ── Marketing chrome ─────────────────────────────────────────────
 const stars = ref(null);
+const files = ref(latestFiles([]));
+
+// ── Page tabs ────────────────────────────────────────────────────
+// `#mcp` is the tab, `#mcp-jira` one service on it.
+const pageOf = () => (/^#mcp(-|$)/.test(location.hash) ? 'mcp' : 'overview');
+const page = ref(pageOf());
+
+// The browser looks for the anchor before the tab it is on has been drawn.
+async function syncPage() {
+  page.value = pageOf();
+  await nextTick();
+  if (location.hash.startsWith('#mcp-')) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+}
 
 // ── Fake terminal spinner ────────────────────────────────────────
 const SPIN_FRAMES = ['⠸', '⠼', '⠴', '⠦', '⠇', '⠏', '⠋', '⠙'];
@@ -1027,7 +1057,10 @@ onMounted(async () => {
 
   syncPanelToWidth();
   window.addEventListener('resize', syncPanelToWidth);
+  window.addEventListener('hashchange', syncPage);
+  syncPage();
 
+  loadLatestFiles().then(found => { files.value = found; });
   fetch('https://api.github.com/repos/dabbleton/wootonpad')
     .then(r => r.json())
     .then(d => { if (d.stargazers_count != null) stars.value = d.stargazers_count; })
@@ -1057,6 +1090,9 @@ onMounted(async () => {
   store.attentionProject = activeSession.value?.projectPath || null;
 });
 
-onBeforeUnmount(() => window.removeEventListener('resize', syncPanelToWidth));
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', syncPanelToWidth);
+  window.removeEventListener('hashchange', syncPage);
+});
 </script>
 

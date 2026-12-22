@@ -10,6 +10,17 @@ export function treeName(project) {
     || String(project?.projectPath || '').split(/[\\/]/).filter(Boolean).pop() || '';
 }
 
+/**
+ * What a folder is in the lists: a project, or a group — which is a tree of its
+ * own for its sessions, though it is listed with the others as one entry.
+ */
+export function placeAt(projects, path) {
+  const own = projects.find(p => p.projectPath === path);
+  if (own || !path) return own;
+  const group = projects.flatMap(p => p.groups || []).find(g => g.dir === path);
+  return group && { projectPath: group.dir, tree: group.tree };
+}
+
 /** The name with the label — what is worked on there — for a single line of text. */
 export function treeTitle(project) {
   const alias = project?.tree?.alias;

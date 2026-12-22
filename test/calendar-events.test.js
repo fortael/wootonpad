@@ -9,13 +9,13 @@ const at = (from, to) => ({ start: { dateTime: `2026-12-29T${from}:00` }, end: {
 test('an event with its hours, people, own answer and links', () => {
   const [e] = events([{
     summary: 'Demo', ...at('16:30', '17:00'), htmlLink: 'https://www.google.com/calendar/event?eid=1',
-    hangoutLink: 'https://meet.google.com/abc', location: 'Pinky', organizer: { displayName: 'Ann' },
+    hangoutLink: 'https://meet.google.com/abc', location: 'Room 1', organizer: { displayName: 'Ann' },
     attendees: [{ email: 'me@x', self: true, responseStatus: 'needsAction' }, { email: 'b@x' }, { email: 'room@x', resource: true }],
     description: '<p>Agenda</p>one<br>two &amp; three',
   }]);
   assert.deepEqual({ ...e, at: 0 }, {
     title: 'Demo', day: 'Tue 29 Dec', time: '16:30 – 17:00', at: 0, url: 'https://www.google.com/calendar/event?eid=1',
-    call: 'https://meet.google.com/abc', place: 'Pinky', organizer: 'Ann', guests: 2,
+    call: 'https://meet.google.com/abc', place: 'Room 1', organizer: 'Ann', guests: 2,
     answer: { text: 'Not answered', state: 'waiting' }, cancelled: false, text: 'Agenda\none\ntwo & three',
   });
 });
@@ -49,8 +49,8 @@ test('one event is read bare or wrapped, and an odd link is dropped', () => {
 });
 
 test('a list of calendars', () => {
-  const { calendars } = calendarIn(JSON.stringify({ calendars: [{ id: 'me@x', summary: 'Me', primary: true, timeZone: 'Asia/Nicosia' }, { id: 'h', summary: 'Holidays' }] }));
-  assert.deepEqual(calendars, [{ name: 'Me', primary: true, zone: 'Asia/Nicosia' }, { name: 'Holidays', primary: false, zone: '' }]);
+  const { calendars } = calendarIn(JSON.stringify({ calendars: [{ id: 'me@x', summary: 'Me', primary: true, timeZone: 'Europe/London' }, { id: 'h', summary: 'Holidays' }] }));
+  assert.deepEqual(calendars, [{ name: 'Me', primary: true, zone: 'Europe/London' }, { name: 'Holidays', primary: false, zone: '' }]);
 });
 
 test('anything else is left to the plain result', () => {

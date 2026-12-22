@@ -39,6 +39,11 @@ import '../../public/css/shell.css';
 import '../../public/css/sidebar-redesign.css';
 import '../../public/css/sidebar-blocks.css';
 import '../../public/css/session-view.css';
+import '../../public/css/session-plan.css';
+import '../../public/css/session-changes.css';
+import '../../public/css/agent-message.css';
+import '../../public/css/tool-shots.css';
+import '../../public/css/session-extras.css';
 import '../../public/css/accounts-view.css';
 import '../../public/css/projects-view.css';
 import '../../public/css/usage-ring.css';
@@ -47,6 +52,8 @@ import '../../public/css/session-menu.css';
 import '../../public/css/side-panel.css';
 import '../../public/css/terminal-preview.css';
 import '../../public/css/spotlight.css';
+import '../../public/css/group-session.css';
+import '../../public/css/wooton-tools.css';
 import '../../public/css/theme-light.css';
 // Landing-only CSS. Lives here rather than in a .vue <style> block: the app's
 // `vite build` writes its CSS asset straight over public/style.css.
@@ -130,6 +137,7 @@ window.api = new Proxy({}, {
     // panel has been opened, so it has to answer with the same shape.
     if (prop === 'getProjectGitCache') return async (path) => MOCK_PROJECT_DETAIL[path] ?? null;
     if (prop === 'getSetting') return async () => null;
+    if (prop === 'kibanaServers') return async () => [{ name: 'kibana', url: 'https://kibana.example.com/api/agent_builder/mcp' }];
     if (prop === 'setSetting') return async () => ({ ok: true });
     if (prop === 'getProjectInfo') return async (path) => MOCK_PROJECT_INFO[path] ?? null;
     if (prop === 'getProjectDetail') return async (path) => MOCK_PROJECT_DETAIL[path] ?? null;

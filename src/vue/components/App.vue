@@ -1007,7 +1007,7 @@ onMounted(async () => {
   // Settings panel — exposed so app.js and vanilla JS callers can open it.
   // Hides all vanilla-managed main-area content so the xterm canvas can't
   // intercept pointer events while settings is showing.
-  window.openSettingsViewer = (scope, projectPath) => {
+  window.openSettingsViewer = (scope, projectPath, focus) => {
     store.planViewerOpen = false;
     const hide = ['terminal-area', 'placeholder', 'project-viewer'];
     for (const id of hide) {
@@ -1019,6 +1019,7 @@ onMounted(async () => {
     store.accountViewerOpen = false;
     store.settingsScope = scope || 'global';
     store.settingsProjectPath = projectPath || null;
+    store.settingsFocus = focus || null;
     store.settingsOpen = true;
   };
 

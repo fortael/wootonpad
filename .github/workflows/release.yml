@@ -1,4 +1,4 @@
-name: Release (Mac + Windows)
+name: Release (Mac + Windows + Linux)
 
 on:
   push:
@@ -9,23 +9,9 @@ permissions:
   contents: write
 
 jobs:
-  test:
-    runs-on: blacksmith-4vcpu-ubuntu-2604
-    # A stuck test process must not hold a release open indefinitely.
-    timeout-minutes: 10
-    steps:
-      - uses: useblacksmith/checkout@v1
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-
-      - run: npm ci
-      - run: npm test
-
+  # Does not wait for the test job, the Mac build being the slowest to get a
+  # machine: it runs the tests itself.
   build-mac:
-    needs: test
     runs-on: blacksmith-6vcpu-macos-15
     # Packaging plus upload runs well under the cap; backstop for a hung step.
     timeout-minutes: 30
@@ -40,6 +26,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Run tests
+        run: npm test
 
       # The tag is the single source of truth for the version. electron-builder
       # only ever reads package.json, so the tag is written into this throwaway
@@ -68,6 +57,21 @@ jobs:
         run: gh release upload "${{ github.ref_name }}" dist/WootonPad-*-arm64.dmg dist/latest-mac.yml
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  test:
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    # A stuck test process must not hold a release open indefinitely.
+    timeout-minutes: 10
+    steps:
+      - uses: useblacksmith/checkout@v1
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npm test
 
   build-windows:
     needs: test
@@ -116,3 +120,9 @@ jobs:
         run: gh release upload "${{ github.ref_name }}" (Get-ChildItem dist/*.exe, dist/latest.yml | ForEach-Object FullName)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build-linux:
+    needs: test
+    uses: ./.github/workflows/build-linux.yml
+    with:
+      tag: ${{ github.ref_name }}

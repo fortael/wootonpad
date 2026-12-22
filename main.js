@@ -59,6 +59,7 @@ const sessionHandover = require('./session-handover');
 const { createWorktrees } = require('./worktrees');
 const workLinks = require('./work-links');
 const linkStatus = require('./link-status');
+const linkRefresh = require('./link-refresh');
 const { turnMark } = require('./turn-changes');
 const { createProjectInstructions } = require('./project-instructions');
 const { createDesktopArchive, desktopSessionsDir } = require('./desktop-archive');
@@ -230,21 +231,46 @@ function activeGroupsRoot() {
   return groupsRootOf(getActiveAccount());
 }
 
+const withGroupTree = group => sessionGroups.withTree(group, getSetting(sessionGroups.GROUP_WORK));
+
+/** Change a group's label or links, kept in the database: its folder is no git tree. */
+function changeGroupWork(dir, change) {
+  setSetting(sessionGroups.GROUP_WORK, sessionGroups.changeWork(getSetting(sessionGroups.GROUP_WORK), dir, change));
+  notifyRendererProjectsChanged();
+  return { ok: true, tree: groupAt(dir)?.group?.tree };
+}
+
 /** The group a folder is, whichever account it is in: { id, root, account, group }. */
 function groupAt(projectPath) {
   for (const account of accountsSelectedFirst()) {
     const root = groupsRootOf(account);
     const id = sessionGroups.groupIdFromPath(root, projectPath);
-    if (id) return { id, root, account, group: sessionGroups.readGroup(root, id, p => accountHostPath(account, p)) };
+    if (id) return { id, root, account, group: withGroupTree(sessionGroups.readGroup(root, id, p => accountHostPath(account, p))) };
   }
   return null;
+}
+
+/**
+ * The place a folder's label and links are kept with: the group it is the
+ * folder of, or the working tree it is in.
+ */
+function placeAround(folder) {
+  const at = canonicalProjectPath(String(folder || '').trim());
+  const inGroup = groupAt(at);
+  return inGroup ? inGroup.group?.tree || null : worktrees.treeAround(at);
+}
+
+/** The folder a session's own label and links are kept with. */
+function sessionPlace(sessionId) {
+  const projectPath = sessionPath(sessionId);
+  return groupAt(projectPath)?.group?.dir || projectPath || null;
 }
 
 /** Every account's groups, the selected account's first. */
 function allGroups() {
   return accountsSelectedFirst().flatMap(account =>
     sessionGroups.listGroups(groupsRootOf(account), p => accountHostPath(account, p))
-      .map(group => ({ ...group, account: account.name })));
+      .map(group => ({ ...withGroupTree(group), account: account.name })));
 }
 
 /** Ids repeat between accounts, so a group can be named by its folder too. */
@@ -928,15 +954,17 @@ function workPlaces() {
 
 function workNote(sessionId) {
   const where = workPlaces();
-  const known = sessionProjectPaths(sessionId).map((folder) => {
-    const tree = worktrees.treeAround(folder);
+  const folders = [...new Set([sessionPlace(sessionId), ...sessionProjectPaths(sessionId)].filter(Boolean))];
+  const known = folders.map((folder) => {
+    const tree = placeAround(folder);
     const work = tree && workLinks.workOf(tree, where);
     return work && (work.tasks.length || work.links.length) ? wootonMcp.workText(tree, work) : '';
   }).filter(Boolean).join('\n\n');
   if (known === (toldWork.get(sessionId) || '')) return '';
   toldWork.set(sessionId, known);
-  if (!known) return 'The worktree has no saved links any more (WootonPad).';
-  return `Links saved in WootonPad for the worktree this session works in, shared by all of its sessions. `
+  const inGroup = !!groupAt(folders[0]);
+  if (!known) return `The ${inGroup ? 'group' : 'worktree'} has no saved links any more (WootonPad).`;
+  return `Links saved in WootonPad for ${inGroup ? 'the group this session belongs to and the worktrees it spans, shared by all of their' : 'the worktree this session works in, shared by all of its'} sessions. `
     + `They are what "the links", "the task" and "the MR" mean here; no need to bring them up unasked.\n${known}`;
 }
 
@@ -1351,6 +1379,8 @@ function rememberWorktree(tree, main) {
 
 /** What is being worked on in a tree, as its name in the lists. */
 function setWorktreeAlias(folder, alias) {
+  const place = placeAround(folder);
+  if (place?.group) return changeGroupWork(place.path, { label: alias });
   const result = worktrees.setAlias(folder, alias);
   if (result.ok) notifyRendererProjectsChanged();
   return result;
@@ -1358,24 +1388,31 @@ function setWorktreeAlias(folder, alias) {
 
 /**
  * Links kept with the branch checked out in a folder — work-links.js. Written
- * by git itself: its config has a lock and rules for quoting.
+ * by git itself: its config has a lock and rules for quoting. A group's are in
+ * the app's database.
  */
-function setWorkLinks(folder, { add = [], remove = [] } = {}) {
-  const tree = worktrees.treeAround(canonicalProjectPath(String(folder || '').trim()));
+function setWorkLinks(folder, { add = [], remove = [], order = [] } = {}) {
+  const tree = placeAround(folder);
   if (!tree) return { ok: false, error: `Not in a git working tree: ${folder}` };
-  if (!tree.branch) return { ok: false, error: 'No branch is checked out there to keep links with' };
+  if (!tree.group && !tree.branch) return { ok: false, error: 'No branch is checked out there to keep links with' };
   const key = `branch.${tree.branch}.${workLinks.LINK_KEY}`;
   const known = { ...workPlaces(), remotes: tree.remotes };
   const given = add.map(text => workLinks.expandLink(text, known));
   const bad = given.find(g => g.error);
   if (bad) return { ok: false, error: bad.error };
   const wanted = new Set(given.map(g => g.url));
+  if (tree.group) return changeGroupWork(tree.path, { add: [...wanted], remove, order });
   try {
     for (const url of new Set(remove)) {
       if (tree.links.includes(url)) projectGit(tree.path, ['config', '--local', '--fixed-value', '--unset-all', key, url]);
     }
     for (const url of wanted) {
       if (!tree.links.includes(url)) projectGit(tree.path, ['config', '--local', '--add', key, url]);
+    }
+    // One at a time, so that at no point is more than one of them missing.
+    for (const url of workLinks.linksToMove(tree.links, order)) {
+      projectGit(tree.path, ['config', '--local', '--fixed-value', '--unset-all', key, url]);
+      projectGit(tree.path, ['config', '--local', '--add', key, url]);
     }
   } catch (e) {
     return { ok: false, error: gitError(e) };
@@ -1388,7 +1425,7 @@ function setWorkLinks(folder, { add = [], remove = [] } = {}) {
 
 ipcMain.handle('set-work-links', (_event, folder, change) => setWorkLinks(folder, change));
 
-/** A merge request a session has just opened goes with the branch it is for. */
+/** A merge request a session has just opened goes with the branch it is for — or with the group, when a group session did. */
 function keepOpenedRequests(payload) {
   if (payload.hook_event_name !== 'PostToolUse') return;
   for (const url of workLinks.openedRequests(payload)) {
@@ -1396,7 +1433,8 @@ function keepOpenedRequests(payload) {
     const tree = folders.map(f => worktrees.treeAround(canonicalProjectPath(f)))
       .find(t => t?.branch && workLinks.requestIsIn(url, t.remotes));
     if (!tree) continue;
-    const res = setWorkLinks(tree.path, { add: [url] });
+    const own = sessionPlace(payload.session_id);
+    const res = setWorkLinks(own && groupAt(own) ? own : tree.path, { add: [url] });
     if (!res.ok) log.warn(`[work-links] could not keep ${url}: ${res.error}`);
   }
 }
@@ -1416,28 +1454,58 @@ function keepLinkStatuses(learnt) {
 
 ipcMain.handle('get-link-statuses', () => getSetting(LINK_STATUSES) || {});
 
+/** Run gh or glab where the project is, with whatever sign-in it has there. */
+function runLinkCli(argv, cwd) {
+  const { execFile } = require('child_process');
+  const [file, args, options] = projectExecFile(argv, cwd, {
+    encoding: 'utf8', timeout: 15000, maxBuffer: 4 * 1024 * 1024, windowsHide: true,
+    env: { ...process.env, PATH: claudeChildPath(), GH_PROMPT_DISABLED: '1', NO_PROMPT: '1', NO_COLOR: '1' },
+  });
+  return new Promise((resolve, reject) => {
+    execFile(file, args, options, (err, stdout, stderr) => (err ? reject(Object.assign(err, { stderr: String(stderr || '') })) : resolve(stdout)));
+  });
+}
+
 /**
- * Ask GitLab about the requests of the tree `folder` is in. `problem` is why a
- * status could not be had, for the pane to say.
+ * Ask GitHub, GitLab and Jira about what is saved with these trees —
+ * link-refresh.js. Unless forced, not about what was seen a minute ago or is
+ * merged for good.
  */
-ipcMain.handle('refresh-link-statuses', async (_event, folder, { force = false } = {}) => {
-  const tree = worktrees.treeAround(canonicalProjectPath(String(folder || '').trim()));
-  if (!tree) return { problem: '' };
+async function refreshTreeLinks(trees, { force = false } = {}) {
+  const global = getSetting('global') || {};
   const places = workPlaces();
-  const where = { gitlab: places.gitlab, remotes: tree.remotes };
-  const urls = workLinks.workOf(tree, places).links
-    .filter(l => l.kind === 'request' && linkStatus.gitlabApiUrl(l.url, where)).map(l => l.url);
-  if (!urls.length) return { problem: '' };
-  const token = (getSetting('global') || {}).gitlabToken;
-  if (!token) return { problem: 'Add a GitLab token in Settings → Integrations to see how merge requests stand' };
   const kept = getSetting(LINK_STATUSES) || {};
-  const due = urls.filter(url => force || !(Date.now() - (kept[linkStatus.statusId(url)]?.at || 0) < LINK_STATUS_TTL_MS));
-  const answers = await Promise.allSettled(due.map(url => linkStatus.readGitlab(url, where, { token, fetch })));
-  keepLinkStatuses({ found: answers.map(a => a.value).filter(Boolean) });
-  const failed = answers.find(a => a.status === 'rejected')?.reason;
-  if (failed) log.warn(`[link-status] ${failed.message}`);
-  return { problem: failed ? (/^GitLab /.test(failed.message) ? failed.message : 'Could not reach GitLab') : '' };
-});
+  const skip = id => !force && !!kept[id]?.text && ((kept[id].state === 'merged' && !!kept[id].into) || Date.now() - kept[id].at < LINK_STATUS_TTL_MS);
+  const asked = new Map();
+  const problems = new Map();
+  const queue = [...trees];
+  const worker = async () => {
+    for (let tree = queue.shift(); tree; tree = queue.shift()) {
+      // A group has no remotes of its own: its projects' say which sites are theirs.
+      const remotes = tree.group
+        ? (groupAt(tree.path)?.group?.projects || []).flatMap(p => worktrees.treeAround(p)?.remotes || [])
+        : tree.remotes;
+      const res = await linkRefresh.askAboutWork({ ...tree, remotes }, workLinks.workOf(tree, places), {
+        places, skip, asked, fetch, run: argv => runLinkCli(argv, tree.path),
+        tokens: { gitlab: global.gitlabToken, jira: global.jiraToken, jiraEmail: global.jiraEmail },
+      });
+      keepLinkStatuses({ found: res.found });
+      for (const p of res.problems) problems.set(p.text, p);
+    }
+  };
+  await Promise.all(Array.from({ length: 4 }, worker));
+  const said = [...problems.values()];
+  for (const p of said) if (!p.missing) log.warn(`[link-status] ${p.text}`);
+  return { ok: true, problems: said };
+}
+
+/** The same for the tree a folder is in. */
+async function refreshLinks(folder, opts) {
+  const tree = placeAround(folder);
+  return tree ? refreshTreeLinks([tree], opts) : { ok: false, error: `Not in a git working tree: ${folder}`, problems: [] };
+}
+
+ipcMain.handle('refresh-link-statuses', (_event, folder, { force = false } = {}) => refreshLinks(folder, { force }));
 
 ipcMain.handle('set-worktree-alias', (_event, folder, alias) => setWorktreeAlias(folder, alias));
 ipcMain.handle('set-worktree-glyph', (_event, folder, glyph) => {
@@ -1909,11 +1977,16 @@ function startActiveProjectPolling() {
 // --- Git numbers that follow the sessions ---
 // When is git-refresh.js's; this is what a read runs and who hears of it.
 
-/** Where a session works: its project, or every project its group spans. */
-function sessionProjectPaths(sessionId) {
-  const projectPath = activeSessions.get(sessionId)?.projectPath
+/** The folder a session was started in. */
+function sessionPath(sessionId) {
+  return activeSessions.get(sessionId)?.projectPath
     || sdkSession.sdkProjectPath(sessionId)
     || getCachedSession(sessionId)?.projectPath;
+}
+
+/** Where a session works: its project, or every project its group spans. */
+function sessionProjectPaths(sessionId) {
+  const projectPath = sessionPath(sessionId);
   if (!projectPath) return [];
   const inGroup = groupAt(projectPath);
   return inGroup ? inGroup.group?.projects || [] : [projectPath];
@@ -2867,6 +2940,8 @@ function createSessionGroup({ projects, name } = {}, account = getActiveAccount(
 
   const result = sessionGroups.createGroup(groupsRootOf(account), { projects: canonical, name }, hostPath);
   if (!result.ok) return result;
+  // A number can come back after its group is deleted; what that one was for does not.
+  changeGroupWork(result.group.dir, null);
 
   const folder = encodeProjectPath(result.group.dir);
   try { fs.mkdirSync(path.join(getProjectsDir(account), folder), { recursive: true }); } catch {}
@@ -3481,15 +3556,32 @@ wootonMcp.configure({
     const paths = sessionProjectPaths(sessionId);
     return paths.length === 1 ? paths[0] : null;
   },
+  sessionPlace,
 
   setWorktreeAlias,
   setWorkLinks,
 
-  /** The tree a folder is in, with the task and the links of its branch. */
+  /** The tree a folder is in, or the group it is of, with its task and links. */
   workContext: (folder) => {
-    const tree = worktrees.treeAround(canonicalProjectPath(String(folder || '').trim()));
+    const tree = placeAround(folder);
     if (!tree) return { ok: false, error: `Not in a git working tree: ${folder}` };
     return { ok: true, tree, work: workLinks.workOf(tree, workPlaces()) };
+  },
+  linkStatuses: () => getSetting(LINK_STATUSES) || {},
+  refreshLinks: folder => refreshLinks(folder, { force: true }),
+  refreshTreeLinks: trees => refreshTreeLinks(trees, { force: true }),
+
+  /** Every tree of every project, and every group, that has a task or a link. Removed trees aside. */
+  linkedTrees: () => {
+    const places = workPlaces();
+    const trees = new Map();
+    for (const p of buildProjectSets().visible) {
+      if (p.isGroupContainer) continue;
+      for (const tree of worktrees.treesOf(p.projectPath)) trees.set(tree.path, tree);
+    }
+    for (const { tree } of allGroups()) trees.set(tree.path, tree);
+    return [...trees.values()].map(tree => ({ tree, work: workLinks.workOf(tree, places) }))
+      .filter(({ work }) => work.tasks.length || work.links.length);
   },
   createWorktree,
   removeWorktree,
@@ -5065,6 +5157,22 @@ ipcMain.handle('get-account-mcp', (_event, accountId) => {
   }
 });
 
+// The Kibana servers set up in any account, for "Open in Discover" on their
+// cards: a session of any account can be on screen. The address alone, no keys.
+ipcMain.handle('kibana-servers', () => {
+  const found = [];
+  for (const account of getAccounts()) {
+    let servers = [];
+    try { ({ servers } = mcpInventory.readMcpInventory(accountInventoryArgs(account))); } catch { continue; }
+    for (const { name, url, args } of servers) {
+      // One behind `npx mcp-remote <url>` has it among its arguments.
+      const address = [url, ...args].find(a => /^https?:\/\/[^\s]+\/api\/agent_builder\/mcp\b/.test(a || ''));
+      if (address) found.push({ name, url: address.replace(/[?#].*$/, '') });
+    }
+  }
+  return found;
+});
+
 // Probes one configured server. The renderer sends the inventory id; the
 // command or URL behind it is read back out of the account's own files, so
 // nothing the renderer says decides what gets spawned or fetched.
@@ -5473,6 +5581,10 @@ const SETTING_DEFAULTS = {
   // `{key}` in it — work-links.js.
   taskBaseUrl: '',
   gitlabBaseUrl: '',
+  // For asking Jira how saved tasks stand — link-refresh.js. The e-mail is the
+  // cloud's; a server of one's own takes the token alone.
+  jiraEmail: '',
+  jiraToken: '',
   // 'sdk'  — drive the CLI through the Agent SDK and render the conversation
   //          as structured messages: the chat.
   // 'pty'  — spawn the same CLI in a terminal. Same account, same transcript

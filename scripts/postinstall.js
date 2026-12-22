@@ -18,6 +18,18 @@ try {
   }
 }
 
+// The check for personal data before a commit (scripts/check-private.js). A
+// hooks folder somebody has set already stays theirs.
+const root = path.join(__dirname, '..');
+if (fs.existsSync(path.join(root, '.git'))) {
+  try {
+    const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    let set = '';
+    try { set = git(['config', 'core.hooksPath']); } catch {}
+    if (!set) git(['config', 'core.hooksPath', '.githooks']);
+  } catch {}
+}
+
 // macOS: the Electron in node_modules needs a real ad-hoc signature before
 // the notification centre will talk to it — see the script for why.
 // No-op anywhere else. Run without a shell, so no path has to survive quoting.

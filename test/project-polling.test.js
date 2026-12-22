@@ -7,7 +7,7 @@ const {
 } = require('../project-polling');
 
 /** An `exists` over a fixed set of paths, with the real path helpers. */
-function fs(files, stopAt = '/Users/zakhar') {
+function fs(files, stopAt = '/Users/demo') {
   const set = new Set(files);
   return {
     exists: (p) => set.has(p),
@@ -20,40 +20,40 @@ function fs(files, stopAt = '/Users/zakhar') {
 // ── Compose detection ─────────────────────────────────────────────
 
 test('a compose file in the project root is found', () => {
-  const io = fs(['/Users/zakhar/Projects/app/docker-compose.yml']);
-  assert.equal(detectCompose('/Users/zakhar/Projects/app', io), true);
+  const io = fs(['/Users/demo/Projects/app/docker-compose.yml']);
+  assert.equal(detectCompose('/Users/demo/Projects/app', io), true);
 });
 
 test('every spelling compose accepts is found', () => {
   for (const name of ['compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml']) {
-    const io = fs([`/Users/zakhar/Projects/app/${name}`]);
-    assert.equal(detectCompose('/Users/zakhar/Projects/app', io), true, name);
+    const io = fs([`/Users/demo/Projects/app/${name}`]);
+    assert.equal(detectCompose('/Users/demo/Projects/app', io), true, name);
   }
 });
 
 test('a project with no compose file anywhere is false', () => {
-  const io = fs(['/Users/zakhar/Projects/app/package.json']);
-  assert.equal(detectCompose('/Users/zakhar/Projects/app', io), false);
+  const io = fs(['/Users/demo/Projects/app/package.json']);
+  assert.equal(detectCompose('/Users/demo/Projects/app', io), false);
 });
 
 // `docker compose ps` walks up itself, so a service inside a compose-managed
 // tree really does have containers.
 test('a compose file in a parent directory counts', () => {
-  const io = fs(['/Users/zakhar/Projects/stack/compose.yml']);
-  assert.equal(detectCompose('/Users/zakhar/Projects/stack/services/api', io), true);
+  const io = fs(['/Users/demo/Projects/stack/compose.yml']);
+  assert.equal(detectCompose('/Users/demo/Projects/stack/services/api', io), true);
 });
 
 test('the walk stops after two levels', () => {
-  const io = fs(['/Users/zakhar/Projects/compose.yml']);
+  const io = fs(['/Users/demo/Projects/compose.yml']);
   // three levels up — further than compose is likely to be meant for us
-  assert.equal(detectCompose('/Users/zakhar/Projects/a/b/c', io), false);
+  assert.equal(detectCompose('/Users/demo/Projects/a/b/c', io), false);
 });
 
 // The regression this guard exists for: one compose.yml in the home directory
 // would otherwise mark every project under it as having containers.
 test('a compose file in the home directory does not count', () => {
-  const io = fs(['/Users/zakhar/compose.yml'], '/Users/zakhar');
-  assert.equal(detectCompose('/Users/zakhar/app', io), false);
+  const io = fs(['/Users/demo/compose.yml'], '/Users/demo');
+  assert.equal(detectCompose('/Users/demo/app', io), false);
 });
 
 test('the walk terminates at the filesystem root', () => {

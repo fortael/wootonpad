@@ -16,17 +16,26 @@ import {
 import { parseQuestions, questionTitle, NOTES_ONLY } from './ask-question.js';
 import {
   isWootonTool, describeWootonCall, summarizeWootonResult, wootonResultText,
+  wootonList, foundNothing, aboutProject, saysOnlyDone,
 } from './wooton-tools.js';
+import { wootonAnswer, emptyAnswer } from './wooton-answers.js';
 import {
   isMemoryCall, describeMemoryCall, memoryReadText, memoryCallLines,
 } from './memory-tools.js';
-import { isServiceTool, describeMcpCall, describeToolNames, readableResult } from './mcp-tools.js';
+import { isServiceTool, describeMcpCall, parseMcpName, describeToolNames, readableResult } from './mcp-tools.js';
 import { issuesIn } from './jira-issues.js';
+import { taskStage } from './task-stage.js';
 import { lettersIn, slackMessagesIn } from './message-lists.js';
 import { calendarIn } from './calendar-events.js';
+import { serviceAnswer } from './service-answers.js';
+import { discoverUrl, kibanaBase } from './log-answers.js';
+import { dueStatus, dueShortDate, daysUntil, localToday, weekday } from '../../todo-due.js';
+import { patchOf, hunksOfCall, countLines, rowsOf } from './edit-diff.js';
 import { store } from './store.js';
 import { linkStatuses } from './link-statuses.js';
+import { statusId } from '../../link-status.js';
 import { LUCIDE } from './lucide-icons.js';
+import { BUDDY_FACE } from './buddy-face.js';
 import { isInterruptLine } from './turn-start.js';
 import { agentEnvelope, launchedAgent, injectedText, compactSummary, finishedTask } from './agent-message.js';
 
@@ -199,8 +208,28 @@ function onRendererClick(event) {
     return;
   }
 
+  // One call of several in a card — see joinCards. Its link still opens.
+  const named = target.closest('.jsonl-mention');
+  const rowHead = !named && target.closest('.sbx-wtool.is-row > .sbx-wtool__head');
+  if (rowHead) {
+    if (!target.closest('a')) openRow(rowHead.parentElement);
+    return;
+  }
+  const allRows = target.closest('.sbx-wlist__all');
+  if (allRows) {
+    allRows.parentElement.querySelector(':scope > .is-cut')?.remove();
+    for (const row of allRows.parentElement.children) row.hidden = false;
+    allRows.remove();
+    return;
+  }
+  const showCall = target.closest('.sbx-wtool__showcall');
+  if (showCall) {
+    toggleCardCall(showCall.parentElement);
+    return;
+  }
+
   // A card's header, or the chevron on it: the call behind the words.
-  const cardHead = target.closest('.sbx-wtool__head.is-openable');
+  const cardHead = !named && target.closest('.sbx-wtool__head.is-openable');
   if (cardHead) {
     toggleCardCall(cardHead.parentElement);
     return;
@@ -211,7 +240,7 @@ function onRendererClick(event) {
   // the same thing from anywhere, so they are opened here rather than by the
   // view. Called through the renderer bridge and defensively — a transcript can
   // be painted in a window that has no router wired up yet.
-  const mention = target.closest('.jsonl-mention');
+  const mention = named;
   if (mention) {
     const session = mention.dataset.mentionSession;
     if (session) {
@@ -275,14 +304,15 @@ function makeCollapsible(className, headerText, bodyContent, startExpanded) {
   return wrapper;
 }
 
-function toolBlock(color, label, summary, content) {
+function toolBlock(icon, label, summary, content) {
   const el = document.createElement('div');
   el.className = 'jsonl-tool-block';
   const header = document.createElement('div');
   header.className = 'jsonl-tool-header';
-  header.innerHTML = '<span class="jsonl-tool-bullet" style="color:' + color + '">●</span>'
+  header.innerHTML = '<span class="jsonl-tool-icon"></span>'
     + '<span class="jsonl-tool-name">' + escHtml(label) + '</span>'
     + (summary ? '<span class="jsonl-tool-summary">' + summary + '</span>' : '');
+  header.firstChild.append(makeIcon(icon, 14));
   el.appendChild(header);
   if (content) {
     const body = document.createElement('div');
@@ -396,6 +426,16 @@ function makeIcon(name, size = 13) {
   svg.setAttribute('stroke-linejoin', 'round');
   svg.setAttribute('aria-hidden', 'true');
   svg.innerHTML = LUCIDE[name] || '';
+  return svg;
+}
+
+/** Buddy's own mark: pixels, so filled where the icons are drawn in lines. */
+function makeBuddyFace() {
+  const svg = makeIcon('');
+  svg.setAttribute('viewBox', BUDDY_FACE.viewBox);
+  svg.setAttribute('fill', 'currentColor');
+  svg.setAttribute('stroke', 'none');
+  svg.innerHTML = `<path d="${BUDDY_FACE.path}" />`;
   return svg;
 }
 
@@ -828,13 +868,29 @@ function layoutWootonSubjects(card, row) {
   }
 }
 
+const headSubject = card => wtoolHead(card)?.querySelector(':scope > .sbx-wtool__chip');
+
+/** What a call was about, when that is one thing: named in the header itself. */
+function setHeadSubject(card, chip) {
+  chip.classList.add('sbx-wtool__about');
+  wtoolHead(card).querySelector('.sbx-wtool__verb').after(chip);
+}
+
 /**
- * Add projects and sessions to the card's subject row, each once.
+ * Add projects and sessions to the card's subject row, each once. The one in
+ * the header is not repeated.
+ *
  *
  * Projects before sessions, whichever arrived first: a result that names the
  * project a session was started in is still read project-then-session.
  */
 function addWootonSubjects(card, projects = [], sessions = [], titles = {}) {
+  const inHead = headSubject(card);
+  if (inHead) {
+    const key = subjectKey(inHead);
+    projects = projects.filter(path => `p:${path}` !== key);
+    sessions = sessions.filter(id => `s:${id.toLowerCase()}` !== key);
+  }
   let row = card.querySelector(':scope > .sbx-wtool__subjects');
   if (!row) {
     if (!projects.length && !sessions.length) return;
@@ -880,11 +936,217 @@ function expandWootonSubjects(button) {
 
 /** A deleted session's chip opens nothing any more, so it stops being a button. */
 function markSessionsGone(card) {
-  for (const chip of card.querySelectorAll(':scope > .sbx-wtool__subjects > .jsonl-mention--session')) {
+  for (const chip of card.querySelectorAll(':scope > :is(.sbx-wtool__subjects, .sbx-wtool__head) > .jsonl-mention--session')) {
     chip.classList.add('is-gone');
     chip.disabled = true;
     chip.title = `Deleted — session ${chip.dataset.mentionSession}`;
   }
+}
+
+// ── A list of sessions or projects ────────────────────────────────
+
+/** Rows drawn before the rest go behind a button. */
+const LIST_ROWS = 8;
+
+/** Text with the words that were searched for picked out. */
+function markWords(el, text, words) {
+  const any = words.filter(Boolean).sort((a, b) => b.length - a.length)
+    .map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  if (!any) { el.append(text); return; }
+  text.split(new RegExp(`(${any})`, 'gi')).forEach((piece, i) => {
+    if (piece) el.append(i % 2 ? wtoolPart('mark', '', piece) : piece);
+  });
+}
+
+/** Whose a row is: the avatar it wears in the sidebar. */
+function listMark(row, projects) {
+  const info = row.kind === 'session' && window.sbSessionInfo?.(row.id);
+  if (info) return makeSessionMark(info);
+  if (row.paths?.length) return makeSessionMark({ groupProjects: row.paths });
+  // A session the app does not know is told only by its project's name.
+  const path = row.path || projects.find(p => p.split('/').pop() === row.project) || row.project || '';
+  return makeSessionMark({ projectPath: path });
+}
+
+/** A project of a group: its folder's name, which opens it. */
+function makeMemberName(path) {
+  const el = makeMentionChip({ kind: 'project', value: path }, path);
+  el.className = 'jsonl-mention sbx-wlist__member';
+  return el;
+}
+
+/** What a row is called, and a way to it when there is one. */
+function rowTitle(row) {
+  let el;
+  if (row.url) {
+    el = wtoolPart('a', 'sbx-wlist__title is-link', row.title);
+    el.href = row.url;
+    el.target = '_blank';
+    el.rel = 'noopener';
+    el.title = row.url;
+    el.append(makeIcon('square-arrow-out-up-right', 10));
+    return el;
+  }
+  const opens = row.kind === 'session' || row.kind === 'project';
+  el = opens ? makeMentionChip({ kind: row.kind, value: row.id || row.path }, '') : wtoolPart('span', '');
+  el.className = opens ? 'jsonl-mention sbx-wlist__title' : `sbx-wlist__title is-plain${row.code ? ' is-code' : ''}`;
+  el.title = row.kind === 'session' ? `${row.title}\nSession ${row.id}` : row.path || row.title;
+  el.replaceChildren();
+  markWords(el, row.title, row.marks);
+  return el;
+}
+
+/** How much of a limit is spent, in the colour it earns. */
+function makeMeter({ percent, title }) {
+  const el = wtoolPart('span', `sbx-wlist__meter${percent >= 90 ? ' is-high' : percent >= 70 ? ' is-near' : ''}`);
+  el.setAttribute('role', 'meter');
+  el.setAttribute('aria-label', title);
+  el.setAttribute('aria-valuenow', String(percent));
+  const fill = wtoolPart('span', '');
+  fill.style.width = `${Math.min(100, percent)}%`;
+  el.append(fill);
+  return el;
+}
+
+function rowMark(row, projects) {
+  if (!row.icon && !row.letter) return listMark(row, projects);
+  const el = wtoolPart('span', `sbx-wlist__icon${row.tone ? ` is-${row.tone}` : ''}`, row.letter);
+  if (row.icon) el.append(makeIcon(row.icon, 14));
+  return el;
+}
+
+function listRow(row, columns, projects) {
+  const el = wtoolPart('div', 'sbx-wlist__row');
+  el.classList.toggle('is-nested', !!row.nested);
+  el.classList.toggle('is-quiet', !!row.archived);
+  if (row.section) {
+    el.classList.add('is-section');
+    el.append(wtoolPart('span', 'sbx-wlist__section', row.title));
+    return el;
+  }
+  el.classList.toggle('is-item', !!row.indent);
+  el.classList.toggle('is-done', !!row.done);
+  el.classList.toggle('is-late', !!row.late);
+  const main = wtoolPart('span', 'sbx-wlist__main');
+  const title = rowTitle(row);
+  main.append(title);
+  const known = linkStatuses.all[row.kind === 'task' ? row.key : row.url && statusId(row.url)];
+  const kept = known?.text ? known : { ...row.seen, title: known?.title };
+  if (kept?.title) main.append(wtoolPart('span', 'sbx-wlist__name', kept.title));
+  if (kept?.text) {
+    const pill = row.kind === 'task' ? taskPill(kept) : wtoolPart('span', `sbx-issue__status${kept.state ? ` is-${kept.state}` : ''}`, kept.text);
+    if (kept.at) pill.title = `Last seen ${relativeTime(kept.at, Date.now())}`;
+    main.append(pill);
+  }
+  if (row.percent != null) main.append(makeMeter(row));
+  if (row.state) {
+    main.append(row.state === 'waiting'
+      ? wtoolPart('span', 'sbx-issue__status is-waiting', 'waiting for you')
+      : wtoolPart('span', 'sbx-issue__status is-doing', 'running'));
+  }
+  if (row.archived) main.append(wtoolPart('span', 'sbx-wlist__tag', 'archived'));
+  if (row.branch) main.append(wtoolPart('code', 'sbx-wlist__branch', row.branch));
+  if (row.paths?.length) main.append(...row.paths.map(path => makeMemberName(path)));
+  if (row.notes.length) {
+    const note = wtoolPart('span', 'sbx-wlist__note', row.notes.join(' · '));
+    note.title = note.textContent;
+    main.append(note);
+  }
+  el.append(row.kind === 'rest' ? wtoolPart('span', 'sbx-wlist__icon') : rowMark(row, projects), main, ...columns.map(key => wtoolPart('span', `sbx-wlist__cell is-${key}`, row.cells[key] || '')));
+  if (row.snippet) {
+    const snippet = wtoolPart('div', `sbx-wlist__snippet${row.wrap ? ' is-whole' : ''}`);
+    snippet.title = row.snippet;
+    markWords(snippet, row.snippet, row.marks);
+    el.append(snippet);
+  }
+  return el;
+}
+
+function putListBox(card, box) {
+  card.querySelector(':scope > .sbx-wlist')?.remove();
+  (card.querySelector(':scope > .sbx-wtool__call') || wtoolHead(card)).after(box);
+}
+
+/**
+ * Sessions and projects as rows of one table: whose, what, and each fact in a
+ * column of its own, so the eye can go down any of them. See wootonList.
+ */
+function renderWootonList(card, { rows, columns, more, noun, content }) {
+  const box = wtoolPart('div', 'sbx-wlist');
+  const kind = rows[0]?.kind;
+  const counted = noun ? rows.filter(row => !row.section && row.kind !== 'rest' && (noun !== 'note' || row.kind === 'note') && (noun !== 'link' || row.kind !== 'project')) : rows.filter(row => row.kind === kind);
+  box.dataset.count = noun === 'entry' ? (counted.length === 1 ? '1 entry' : `${counted.length} entries`) : plural(counted.length, noun || kind);
+  box.style.setProperty('--wlist-cells', columns.map(() => 'auto').join(' '));
+  const { projects } = describeWootonCall(cardCalls.get(card)?.name, cardCalls.get(card)?.input);
+  const drawn = rows.map(row => listRow(row, columns, projects));
+  box.append(...drawn);
+  if (rows.length > LIST_ROWS + 1) {
+    for (const row of drawn.slice(LIST_ROWS)) row.hidden = true;
+    const all = wtoolPart('button', 'sbx-wtool__showcall sbx-wlist__all', `Show all ${rows.length}`);
+    all.type = 'button';
+    box.append(all);
+  }
+  if (more) box.append(wtoolPart('div', 'sbx-wlist__more', more));
+  if (content) box.append(...filePreview(content));
+  putListBox(card, box);
+}
+
+/** Lines of a file shown before the rest is asked for. */
+const PREVIEW_LINES = 12;
+
+function filePreview(content) {
+  const lines = content.replace(/\s+$/, '').split('\n');
+  const start = wtoolPart('pre', 'sbx-wlist__file', lines.slice(0, PREVIEW_LINES).join('\n'));
+  if (lines.length <= PREVIEW_LINES + 1) { start.textContent = lines.join('\n'); return [start]; }
+  const whole = wtoolPart('pre', 'sbx-wlist__file', lines.join('\n'));
+  whole.hidden = true;
+  start.classList.add('is-cut');
+  const all = wtoolPart('button', 'sbx-wtool__showcall sbx-wlist__all', `Show all ${lines.length} lines`);
+  all.type = 'button';
+  return [start, whole, all];
+}
+
+/** The header's own words, once the answer has better ones than the call. */
+function setHeadDetail(card, text) {
+  const head = wtoolHead(card);
+  let el = head.querySelector(':scope > .sbx-wtool__detail');
+  if (!text) { el?.remove(); return; }
+  if (!el) {
+    el = wtoolPart('span', 'sbx-wtool__detail');
+    (headSubject(card) || head.querySelector('.sbx-wtool__verb')).after(el);
+  }
+  el.textContent = text;
+  el.title = text;
+}
+
+/** The session a call started, or carried on elsewhere, as the row it will be in any list. */
+function startedList(card, summary) {
+  const tool = card.dataset.wtool;
+  const moved = tool === 'move_session_to_group';
+  // Moved, the answer names the one it was first.
+  const id = summary.sessions[moved ? 1 : 0];
+  if (!id || !(moved || /^create_(group_)?session$/.test(tool))) return null;
+  const input = cardCalls.get(card)?.input || {};
+  const titleOf = key => window.sbSessionInfo?.(key)?.title || '';
+  const before = moved ? titleOf(summary.sessions[0]) || summary.sessions[0].slice(0, 8) : '';
+  const title = String(input.name || titleOf(id) || (moved && titleOf(summary.sessions[0])) || 'New session');
+  card.classList.add('has-started');
+  return {
+    rows: [{
+      kind: 'session', id, title, nested: false, project: (input.projectPath || '').split('/').pop(),
+      paths: tool === 'create_session' ? [] : summary.projects,
+      notes: before && before !== title ? [`continues “${before}”`] : [],
+      marks: [], cells: {}, snippet: String(input.prompt || '').replace(/\s+/g, ' ').trim(),
+    }],
+    columns: [], more: '',
+  };
+}
+
+/** A list that came back empty, in its own words. */
+function renderNothing(card, text) {
+  const box = wtoolPart('div', 'sbx-wlist is-empty', text.trim());
+  box.dataset.count = 'none';
+  putListBox(card, box);
 }
 
 /** Running, done or failed — a pip at the right edge of the header. */
@@ -983,7 +1245,9 @@ function toggleCardCall(card) {
   const call = cardCalls.get(card);
   if (!call) return;
   const shown = card.querySelector(':scope > .sbx-wtool__call');
-  wtoolHead(card).querySelector('.sbx-wtool__open')?.setAttribute('aria-expanded', String(!shown));
+  const own = card.querySelector(':scope > .sbx-wtool__showcall');
+  if (own) own.textContent = shown ? 'Show the call' : 'Hide the call';
+  (own || wtoolHead(card).querySelector('.sbx-wtool__open'))?.setAttribute('aria-expanded', String(!shown));
   if (shown) { shown.remove(); return; }
   const section = wtoolPart('div', 'sbx-wtool__call');
   const input = Object.keys(call.input || {}).length ? JSON.stringify(call.input, null, 2) : 'No arguments';
@@ -1020,6 +1284,7 @@ function renderServiceCard(block, opts = {}) {
   }
   el.appendChild(head);
   openableHead(el, block, call.label);
+  if (cardCalls.has(el)) cardCalls.get(el).at = opts.at;
   setWootonStatus(el, 'running');
   return el;
 }
@@ -1046,8 +1311,19 @@ function issueStatus(issue) {
   const kept = issue.status ? null : linkStatuses.all[issue.key];
   const status = issue.status || (kept?.text ? kept : null);
   if (!status) return null;
-  const el = wtoolPart('span', `sbx-issue__status${status.state ? ` is-${status.state}` : ''}`, status.text);
+  const el = taskPill(status);
   if (kept) el.title = `Not in this answer. Last seen ${relativeTime(kept.at, Date.now())}`;
+  return el;
+}
+
+/** A task's status, with the color and the glyph of how far along it is — task-stage.js. */
+function taskPill(status) {
+  const { tone, icon } = taskStage(status);
+  const el = wtoolPart('span', `sbx-issue__status${tone ? ` is-${tone}` : ''}`, status.text);
+  if (icon) {
+    el.classList.add('has-glyph');
+    el.prepend(makeIcon(icon, 11));
+  }
   return el;
 }
 
@@ -1057,9 +1333,51 @@ function issuePerson(label, name) {
   return el;
 }
 
+/** Said only when it is out of the ordinary: most issues are "Medium". */
+function issuePriority({ priority }) {
+  return priority?.high ? wtoolPart('span', 'sbx-issue__status is-waiting', priority.text) : null;
+}
+
+/** "Overdue by 2 days"; '' while there is time, and for an issue that is done. */
+function issueOverdue({ due, status }) {
+  const today = localToday();
+  if (dueStatus(due, today, taskStage(status).tone === 'done' || status?.state === 'done') !== 'overdue') return '';
+  return `Overdue by ${plural(-daysUntil(due, today), 'day')}`;
+}
+
+/** Links of an issue drawn before the rest are left to the result. */
+const RELATED_ROWS = 4;
+
+/** The issues this one hangs on, each with what it is to it. */
+function relatedRows({ related = [] }) {
+  const rows = related.slice(0, RELATED_ROWS).map((other) => {
+    const row = wtoolPart('div', 'sbx-issue__row');
+    const line = wtoolPart('span', 'sbx-issue__summary', other.summary);
+    line.title = other.summary;
+    line.append(wtoolPart('span', 'sbx-letter__snippet', other.how));
+    row.append(issueLink(other, other.key), line);
+    const status = issueStatus(other);
+    if (status) row.append(status);
+    return row;
+  });
+  if (related.length > RELATED_ROWS) {
+    rows.push(wtoolPart('div', 'sbx-issue__label', `+ ${plural(related.length - RELATED_ROWS, 'more link')} in the result`));
+  }
+  return rows;
+}
+
+function issueComment({ by, at, text }) {
+  const el = wtoolPart('div', 'sbx-issue__comment');
+  const head = wtoolPart('div', 'sbx-issue__meta');
+  head.append(wtoolPart('span', 'sbx-issue__person', by || 'Comment'));
+  if (at) head.append(letterTime({ at }));
+  el.append(head, wtoolPart('div', 'sbx-issue__text', text));
+  return el;
+}
+
 /**
- * What Jira said, as the issue itself: its title, how it stands, whose it is
- * and how it starts. Several are a list. Only what the answer carries is shown;
+ * What Jira said, as the issue itself: its title, how it stands, whose it is,
+ * how it starts, what it hangs on and what was said last. Several are a list. Only what the answer carries is shown;
  * the answer as it came stays under it, folded.
  */
 function renderIssues(card, text) {
@@ -1073,12 +1391,14 @@ function renderIssues(card, text) {
       const row = wtoolPart('div', 'sbx-issue__row');
       const title = wtoolPart('span', 'sbx-issue__summary', issue.summary);
       title.title = issue.summary;
+      const overdue = issueOverdue(issue);
+      if (overdue) title.append(wtoolPart('span', 'sbx-letter__snippet', overdue));
       row.append(issueLink(issue, issue.key), title);
       if (issue.assignee) row.append(wtoolPart('span', 'sbx-issue__person', issue.assignee));
-      const status = issueStatus(issue);
-      if (status) row.append(status);
+      row.append(...[issuePriority(issue), issueStatus(issue)].filter(Boolean));
       box.append(row);
     }
+    box.dataset.count = plural(issues.length, 'issue');
     if (issues.length > ISSUE_ROWS) {
       box.append(wtoolPart('div', 'sbx-issue__label', `+ ${issues.length - ISSUE_ROWS} more in the result`));
     }
@@ -1091,12 +1411,21 @@ function renderIssues(card, text) {
     title.append(issueLink(issue, issue.key), wtoolPart('span', '', issue.summary));
     box.append(title);
     const meta = wtoolPart('div', 'sbx-issue__meta');
-    const status = issueStatus(issue);
-    if (status) meta.append(status);
+    meta.append(...[issueStatus(issue), issuePriority(issue)].filter(Boolean));
+    if (issue.type) meta.append(issuePerson('Type', issue.type));
     if (issue.assignee !== undefined) meta.append(issuePerson('Assignee', issue.assignee));
     if (issue.reporter !== undefined) meta.append(issuePerson('Reporter', issue.reporter));
+    if (issue.due) {
+      const day = `${weekday(issue.due)} ${dueShortDate(issue.due, localToday())}`;
+      meta.append(issuePerson('Due', [day, issueOverdue(issue).toLowerCase()].filter(Boolean).join(', ')));
+    }
+    if (issue.sprint) meta.append(issuePerson('Sprint', issue.sprint));
+    if (issue.subtasks) meta.append(issuePerson('Subtasks', `${issue.subtasks.done} of ${issue.subtasks.all} done`));
+    if (issue.files) meta.append(issuePerson('Files', String(issue.files)));
     if (meta.childNodes.length) box.append(meta);
     if (issue.text) box.append(wtoolPart('div', 'sbx-issue__text', issue.text));
+    box.append(...relatedRows(issue));
+    if (issue.comment) box.append(issueComment(issue.comment));
   }
   card.appendChild(box);
 }
@@ -1154,6 +1483,7 @@ function renderLetters(card, letters, service) {
     if (letters.length > LETTER_ROWS) {
       box.append(wtoolPart('div', 'sbx-issue__label', `+ ${letters.length - LETTER_ROWS} more in the result`));
     }
+    box.dataset.count = plural(letters.length, service === 'Slack' ? 'message' : 'email');
   } else {
     const [letter] = letters;
     if (letter.subject) {
@@ -1229,10 +1559,231 @@ function renderCalendar(card, { events, calendars }) {
     box.append(title, meta);
     if (event.text) box.append(wtoolPart('div', 'sbx-issue__text', event.text));
   }
+  if (all.length > 1) box.dataset.count = plural(all.length, calendars.length ? 'calendar' : 'event');
   if (all.length > LETTER_ROWS) {
     box.append(wtoolPart('div', 'sbx-issue__label', `+ ${all.length - LETTER_ROWS} more in the result`));
   }
   card.appendChild(box);
+}
+
+// ── Every other service ───────────────────────────────────────────
+//
+// service-answers.js reads an answer into a few kinds of part — a title, facts,
+// rows, a table, log lines, a curve — and they are drawn here, the same for all.
+
+const ANSWER_ROWS = 8;
+const LEVEL_TONES = { error: 'failed', warn: 'waiting', info: 'doing' };
+
+function answerLink(url, className, text) {
+  const a = wtoolPart('a', className, text);
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.title = url;
+  return a;
+}
+
+function answerRef({ ref, url }) {
+  if (!url) return wtoolPart('span', 'sbx-issue__key', ref);
+  const a = answerLink(url, 'sbx-issue__key', ref);
+  a.appendChild(makeIcon('square-arrow-out-up-right', 10));
+  return a;
+}
+
+/** The name itself opens the thing when it has no number in front to click. */
+const answerName = ({ ref, url, title }) => (url && !ref
+  ? answerLink(url, 'sbx-letter__subject', title) : wtoolPart('span', 'sbx-letter__subject', title));
+
+function answerPills({ status, pills = [] }) {
+  return [
+    ...(status ? [taskPill({ text: status })] : []),
+    ...pills.map(([text, tone, url]) => {
+      const className = `sbx-issue__status${tone ? ` is-${tone}` : ''}`;
+      return url ? answerLink(url, className, text) : wtoolPart('span', className, text);
+    }),
+  ];
+}
+
+function answerFact([label, value]) {
+  if (typeof value !== 'number') return issuePerson(label, value);
+  const el = wtoolPart('span', 'sbx-issue__person');
+  el.append(wtoolPart('span', 'sbx-issue__label', label), ' ', letterTime({ at: value }));
+  return el;
+}
+
+function answerRow(row) {
+  const el = wtoolPart('div', 'sbx-issue__row');
+  const line = wtoolPart('span', 'sbx-letter__line');
+  line.append(answerName(row));
+  if (row.note) line.append(wtoolPart('span', 'sbx-letter__snippet', row.note));
+  line.title = [row.title, row.note].filter(Boolean).join(' · ');
+  if (row.ref) el.append(answerRef(row));
+  el.append(line);
+  if (row.by) el.append(wtoolPart('span', 'sbx-issue__person', row.by));
+  el.append(...answerPills(row));
+  if (row.at) el.append(letterTime(row));
+  return el;
+}
+
+/** Numbers to the right, so they can be compared down the column. */
+function answerTable({ columns, rows }) {
+  const wrap = wtoolPart('div', 'sbx-answer__table');
+  const el = document.createElement('table');
+  const numeric = columns.map((_, i) => rows.some(r => typeof r[i] === 'number')
+    && rows.every(r => typeof r[i] === 'number' || r[i] === ''));
+  const rowOf = (tag, cells) => {
+    const tr = document.createElement('tr');
+    cells.forEach((cell, i) => tr.append(wtoolPart(tag, numeric[i] ? 'is-number' : '',
+      typeof cell === 'number' ? cell.toLocaleString('en-GB') : cell)));
+    return tr;
+  };
+  el.createTHead().append(rowOf('th', columns));
+  el.createTBody().append(...rows.slice(0, ANSWER_ROWS).map(row => rowOf('td', row)));
+  wrap.append(el);
+  return wrap;
+}
+
+/** Hours and minutes, and the day too when the two ends are on different ones. */
+function answerScale({ from, to }) {
+  const el = wtoolPart('div', 'sbx-answer__scale');
+  const days = new Date(from).toDateString() !== new Date(to).toDateString();
+  const said = at => new Date(at).toLocaleString([], {
+    hour: '2-digit', minute: '2-digit', ...(days && { day: 'numeric', month: 'short' }),
+  });
+  el.append(wtoolPart('span', '', said(from)), wtoolPart('span', '', said(to)));
+  return el;
+}
+
+function answerTrend({ values, from, to }) {
+  const [w, h] = [320, 44];
+  const top = Math.max(...values);
+  const low = Math.min(...values, 0);
+  const span = top - low || 1;
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  const curve = document.createElementNS(NS, 'polyline');
+  const points = values.map((v, i) => `${(i / (values.length - 1)) * w},${h - 2 - ((v - low) / span) * (h - 6)}`).join(' ');
+  for (const [node, attributes] of [
+    [svg, { viewBox: `0 0 ${w} ${h}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': `A curve of ${values.length} values, the highest ${top}` }],
+    [curve, { points, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' }],
+  ]) for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  svg.append(curve);
+  const el = wtoolPart('div', 'sbx-answer__trend');
+  el.append(svg);
+  if (from && to) el.append(answerScale({ from, to }));
+  return el;
+}
+
+/** How many in each slice of time, so a burst is seen before a line is read. */
+function answerBars({ values, from, to }) {
+  const top = Math.max(...values, 1);
+  const el = wtoolPart('div', 'sbx-answer__bars');
+  const plot = wtoolPart('div', 'sbx-answer__plot');
+  plot.setAttribute('role', 'img');
+  plot.setAttribute('aria-label', `When these lines came, at most ${top} at once`);
+  for (const value of values) {
+    const bar = document.createElement('span');
+    bar.style.height = `${(value / top) * 100}%`;
+    bar.title = String(value);
+    plot.append(bar);
+  }
+  el.append(plot, answerScale({ from, to }));
+  return el;
+}
+
+/** A line is cut to one row, and is whole in its tooltip. */
+function answerLogs(logs) {
+  const el = wtoolPart('div', 'sbx-answer__logs');
+  for (const { at, level, source, line } of logs) {
+    const when = wtoolPart('span', 'sbx-answer__when', at
+      ? new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3 }) : '');
+    if (at) when.title = new Date(at).toLocaleString();
+    const text = wtoolPart('span', 'sbx-answer__line', line);
+    text.title = line;
+    el.append(when, wtoolPart('span', `sbx-answer__level is-${LEVEL_TONES[level] || 'none'}`, level),
+      wtoolPart('span', 'sbx-answer__source', source), text);
+  }
+  return el;
+}
+
+function answerMeta(box) {
+  let meta = box.querySelector(':scope > .sbx-issue__meta');
+  if (!meta) {
+    meta = wtoolPart('div', 'sbx-issue__meta');
+    const title = box.querySelector(':scope > .sbx-issue__title');
+    if (title) title.after(meta); else box.prepend(meta);
+  }
+  return meta;
+}
+
+/** What a service said, drawn; the answer as it came stays under it, folded. */
+function renderAnswer(card, answer, pictures) {
+  card.querySelector(':scope > .sbx-issues')?.remove();
+  if (!answer && !pictures.length) return null;
+  const { title, pills = [], status, facts = [], branches, text, code, bars, logs, rows, table, trend, link, noun } = answer || {};
+  const box = wtoolPart('div', 'sbx-issues');
+  if (title) {
+    const head = wtoolPart('div', 'sbx-issue__title');
+    if (answer.ref) head.append(answerRef(answer));
+    head.append(answerName(answer));
+    box.append(head);
+  }
+  if (status || pills.length || facts.length || link) {
+    const meta = answerMeta(box);
+    meta.append(...answerPills({ status, pills }), ...facts.map(answerFact));
+    if (link) meta.append(answerLink(link.url, 'sbx-issue__key', link.text));
+  }
+  if (branches) {
+    const line = wtoolPart('div', 'sbx-answer__branches');
+    line.append(wtoolPart('code', '', branches[0]), wtoolPart('span', 'sbx-issue__label', '→'), wtoolPart('code', '', branches[1]));
+    box.append(line);
+  }
+  if (text) box.append(wtoolPart('div', 'sbx-issue__text', text));
+  if (code) box.append(wtoolPart('pre', 'sbx-answer__code', code));
+  if (bars) box.append(answerBars(bars));
+  if (logs) box.append(answerLogs(logs.slice(0, ANSWER_ROWS)));
+  if (rows) box.append(...rows.slice(0, ANSWER_ROWS).map(answerRow));
+  if (table) box.append(answerTable(table));
+  if (trend) box.append(answerTrend(trend));
+  for (const { src } of pictures) box.append(makeChatImage(src, 'sbx-answer__shot'));
+
+  const all = (rows || logs || table?.rows)?.length || 0;
+  if (all > 1 && noun) box.dataset.count = noun === 'series' ? `${all} series` : plural(all, noun);
+  if (all > ANSWER_ROWS) box.append(wtoolPart('div', 'sbx-issue__label', `+ ${all - ANSWER_ROWS} more in the result`));
+  card.appendChild(box);
+  return box;
+}
+
+/** The addresses of the Kibana servers set up, asked for again after a minute. */
+let kibanas = { at: 0, list: Promise.resolve([]) };
+function kibanaServers() {
+  if (Date.now() - kibanas.at > 60e3) {
+    const list = Promise.resolve(window.api?.kibanaServers?.()).then(found => found || [], () => []);
+    kibanas = { at: Date.now(), list };
+  }
+  return kibanas.list;
+}
+
+/** "Open in Discover", when the server's address and the query are both known. */
+async function addDiscoverLink(card, box, text) {
+  const { name, input, at } = cardCalls.get(card) || {};
+  if (!name || !box) return;
+  const server = parseMcpName(name).server;
+  const bases = new Set((await kibanaServers())
+    .filter(s => s.name.replace(/[^\w-]/g, '_') === server).map(s => kibanaBase(s.url)).filter(Boolean));
+  // Two accounts may each have a "kibana", and which one answered is not said.
+  if (bases.size !== 1) return;
+  const url = discoverUrl(text, { input, asked: at, base: [...bases][0] });
+  if (!url) return;
+  const link = answerLink(url, 'sbx-issue__key', 'Open in Discover');
+  link.title = 'Open in Discover with this query and time';
+  answerMeta(box).append(link);
+}
+
+function drawAnswer(card, service, raw, content) {
+  const tool = parseMcpName(cardCalls.get(card)?.name)?.tool || '';
+  const box = renderAnswer(card, serviceAnswer(service, raw, { tool }), extractImages(content));
+  if (service === 'elastic') addDiscoverLink(card, box, raw);
 }
 
 /** Its answer: folded past a line, because a service answers with a page of JSON. */
@@ -1246,6 +1797,9 @@ function applyServiceResult(card, data) {
     else if (service === 'gmail') renderLetters(card, lettersIn(raw), 'Gmail');
     else if (service === 'calendar') renderCalendar(card, calendarIn(raw));
     else if (service === 'slack') renderLetters(card, slackMessagesIn(raw, cardCalls.get(card)?.input), 'Slack');
+    else drawAnswer(card, service, raw, content);
+    // Confluence comes from the same server as Jira.
+    if (service === 'jira' && !card.querySelector(CARD_BOX)) drawAnswer(card, service, raw, content);
   }
   const lines = text.split('\n').filter(row => row.trim());
   renderWootonResult(card, text, { isError, lines: lines.length }, 1);
@@ -1273,12 +1827,16 @@ function renderWootonCard(block, opts = {}) {
   if (block.id) el.dataset.toolUseId = block.id;
 
   const head = wtoolPart('div', 'sbx-wtool__head');
-  const badge = wtoolPart('span', 'sbx-wtool__icon');
-  badge.appendChild(makeIcon(call.icon, 13));
+  const badge = wtoolPart('span', 'sbx-wtool__icon sbx-wtool__icon--buddy');
+  badge.appendChild(makeBuddyFace());
   const verb = wtoolPart('span', 'sbx-wtool__verb', call.verb);
   verb.title = call.tool;
   head.append(badge, verb);
-  const detail = opts.orphan ? 'answer to a call above' : call.detail;
+  const about = aboutProject(call.tool, block.input);
+  const folder = about.split('/').filter(Boolean).pop();
+  const detail = opts.orphan ? 'answer to a call above'
+    // The project stands beside it; its folder's name again says nothing.
+    : call.detail.split(' · ').filter(bit => bit !== folder).join(' · ');
   if (detail) {
     const detailEl = wtoolPart('span', 'sbx-wtool__detail', detail);
     detailEl.title = detail;
@@ -1289,6 +1847,8 @@ function renderWootonCard(block, opts = {}) {
   openableHead(el, block, 'Buddy');
 
   setWootonStatus(el, 'running');
+  if (about) setHeadSubject(el, makeProjectSubject(about));
+  else if (call.sessions.length === 1 && !call.projects.length) setHeadSubject(el, makeSessionSubject(call.sessions[0]));
   addWootonSubjects(el, call.projects, call.sessions);
   return el;
 }
@@ -1304,8 +1864,22 @@ function applyWootonResult(card, data) {
   const { content, isError } = unwrapResult(data);
   const text = wootonResultText(content);
   const summary = summarizeWootonResult(text, isError);
-  addWootonSubjects(card, summary.projects, summary.sessions, summary.titles);
-  if (card.dataset.wtool === 'delete_session' && !summary.isError) markSessionsGone(card);
+  const tool = card.dataset.wtool;
+  const list = summary.isError ? null : wootonList(tool, text) || wootonAnswer(tool, text, cardCalls.get(card)?.input) || startedList(card, summary);
+  const nothing = summary.isError || list ? '' : emptyAnswer(tool, text) || (foundNothing(tool, text) ? text : '');
+  if (list) {
+    if (list.about && !headSubject(card)) setHeadSubject(card, makeProjectSubject(list.about));
+    if (list.detail != null) setHeadDetail(card, list.detail);
+    renderWootonList(card, list);
+    // Every one of them is in the rows.
+    card.querySelector(':scope > .sbx-wtool__subjects')?.remove();
+    wtoolHead(card).querySelector(':scope > .sbx-wtool__tally')?.remove();
+  }
+  else if (nothing) renderNothing(card, nothing);
+  else addWootonSubjects(card, summary.projects, summary.sessions, summary.titles);
+  // The lines themselves are then with the call, behind the header.
+  card.classList.toggle('is-told', !!list || !!nothing || (!summary.isError && saysOnlyDone(text)));
+  if (tool === 'delete_session' && !summary.isError) markSessionsGone(card);
   renderWootonResult(card, text, summary);
   setWootonStatus(card, summary.isError ? 'error' : 'done', summary.headline);
   return summary.isError;
@@ -1401,6 +1975,179 @@ function isCardCall(name, input) {
 function renderCallCard(block, opts) {
   if (isMemoryCall(block.name, block.input)) return renderMemoryCard(block);
   return isWootonTool(block.name) ? renderWootonCard(block, opts) : renderServiceCard(block, opts);
+}
+
+// ── One tool, several calls ───────────────────────────────────────
+//
+// One tool called again and again with nothing between the calls is one step,
+// and is one card: a header that counts them and a row per call, which opens to
+// the card it would have been alone. The rows *are* those cards, moved in and
+// drawn flat — so an answer, a duration or a loose result still finds its call
+// by the same node.
+
+const CARD_BOX = ':scope > :is(.sbx-issues, .sbx-letters, .sbx-wlist)';
+const RUN_ROWS = ':scope > .sbx-wtool__run > .sbx-wtool';
+
+/** What two neighbours must share to be one card; '' for what never is. */
+function runKey(el) {
+  if (!el?.classList.contains('sbx-wtool') || el.classList.contains('is-orphan')) return '';
+  if (el.dataset.run) return el.dataset.run;
+  const name = cardCalls.get(el)?.name || el.dataset.memoryTool || '';
+  // The verb too: one tool may save and remove, and those are two acts.
+  return name && `${name} ${wtoolHead(el)?.querySelector('.sbx-wtool__verb')?.textContent}`;
+}
+
+const chipName = chip => chip.querySelector('.jsonl-mention__title, .sbx-wtool__chip-label')?.textContent || chip.textContent;
+
+/** What a row says of its call: `main`, and `note` in a quieter voice. */
+function rowWords(card) {
+  const detail = wtoolHead(card).querySelector(':scope > .sbx-wtool__detail')?.textContent || '';
+  const chips = Array.from(card.querySelectorAll(':scope > :is(.sbx-wtool__head, .sbx-wtool__subjects) > .sbx-wtool__chip'));
+  const call = cardCalls.get(card);
+  const asked = isWootonTool(call?.name) ? describeWootonCall(call.name, call.input) : { projects: [], sessions: [] };
+  const named = keys => chips.filter(chip => keys.includes(subjectKey(chip))).map(chipName).join(', ');
+  const sessions = named(asked.sessions.map(id => `s:${id.toLowerCase()}`));
+  const projects = named(asked.projects.map(path => `p:${path}`));
+  // Looking, where is what tells the calls apart; acting, it is what was done.
+  const looked = card.classList.contains('sbx-wtool--read');
+  const [main, ...rest] = (looked ? [sessions, projects, detail] : [sessions, detail, projects]).filter(Boolean);
+  if (main) return { main, note: rest.join(' · ') };
+  // Asked for nothing in particular: what came back is all there is to say.
+  const answer = chips.slice(0, 2).map(chipName).join(', ');
+  return { main: answer || call?.name.split('__').pop().replace(/_/g, ' ') || '', note: '' };
+}
+
+/** The line of a call in a run. Drawn again when its answer lands. */
+function paintRow(card) {
+  const head = wtoolHead(card);
+  head.querySelector(':scope > .sbx-wtool__rowline')?.remove();
+  const line = wtoolPart('span', 'sbx-wtool__rowline');
+  const box = card.querySelector(CARD_BOX);
+  const title = box?.querySelector(':scope > .sbx-issue__title');
+  card.classList.toggle('has-title', !!title);
+  if (title) {
+    // Said by the row now, and hidden under it — see the stylesheet.
+    const status = box.querySelector(':scope > .sbx-issue__meta > .sbx-issue__status:first-child');
+    line.append(...title.cloneNode(true).childNodes);
+    if (status) line.append(status.cloneNode(true));
+  } else {
+    const { main, note } = rowWords(card);
+    // A project has its mark in front of its name, as in the header.
+    const about = headSubject(card);
+    if (about?.dataset.mentionProject && chipName(about) === main) line.append(about.querySelector('.sbx-wtool__avatar').cloneNode(true));
+    const text = wtoolPart('span', 'sbx-issue__summary', main);
+    text.title = [main, note].filter(Boolean).join(' · ');
+    if (note) text.append(wtoolPart('span', 'sbx-letter__snippet', note));
+    line.append(text);
+    if (box?.dataset.count) line.append(wtoolPart('span', 'sbx-issue__label', box.dataset.count));
+  }
+  head.prepend(line);
+}
+
+function openRow(card, open = !card.classList.contains('is-open')) {
+  card.classList.toggle('is-open', open);
+  const button = wtoolHead(card).querySelector(':scope > .sbx-wtool__open');
+  button.setAttribute('aria-expanded', String(open));
+}
+
+/** How many calls there are, and how they went together. */
+function paintRun(run) {
+  const rows = Array.from(run.querySelectorAll(RUN_ROWS));
+  const failed = rows.filter(row => row.classList.contains('is-error')).length;
+  const running = rows.some(row => row.classList.contains('is-running'));
+  wtoolHead(run).querySelector(':scope > .sbx-wtool__detail').textContent = `${rows.length} calls`;
+  setWootonStatus(run, running ? 'running' : 'done');
+  if (running || !failed) return;
+  const said = `${failed} of ${rows.length} failed`;
+  const status = wtoolSlot(run, 'sbx-wtool__status');
+  status.replaceChildren(wtoolPart('span', 'sbx-wtool__somefailed', said));
+  status.title = said;
+  status.setAttribute('aria-label', said);
+}
+
+/** After a call in a run was answered. A failure opens by itself. */
+function settleRow(card, isError) {
+  paintRow(card);
+  if (isError) openRow(card, true);
+  paintRun(card.parentElement.parentElement);
+}
+
+/** A card becomes a row: the same node, with a line of its own and a chevron. */
+function makeRow(card) {
+  if (card.classList.contains('is-row')) return card;
+  card.classList.add('is-row');
+  const head = wtoolHead(card);
+  const button = head.querySelector(':scope > .sbx-wtool__open') || wtoolSlot(card, 'sbx-wtool__open');
+  const chevron = wtoolPart('button', 'sbx-wtool__open');
+  chevron.type = 'button';
+  chevron.title = 'Show what came back';
+  chevron.setAttribute('aria-label', chevron.title);
+  chevron.appendChild(makeIcon('chevron-down', 12));
+  button.replaceWith(chevron);
+  if (cardCalls.has(card)) {
+    const shown = !!card.querySelector(':scope > .sbx-wtool__call');
+    const show = wtoolPart('button', 'sbx-wtool__showcall', shown ? 'Hide the call' : 'Show the call');
+    show.type = 'button';
+    show.setAttribute('aria-expanded', String(shown));
+    card.appendChild(show);
+  }
+  paintRow(card);
+  openRow(card, card.classList.contains('is-error'));
+  return card;
+}
+
+/** The card around a run, wearing the header of its first call. */
+function makeRun(card) {
+  const run = wtoolPart('div', card.className);
+  run.classList.remove('jsonl-tool-block', 'is-running', 'is-done', 'is-error');
+  run.style.cssText = card.style.cssText;
+  run.dataset.run = runKey(card);
+  const head = wtoolPart('div', 'sbx-wtool__head');
+  for (const cls of ['icon', 'origin', 'verb']) {
+    const found = wtoolHead(card).querySelector(`:scope > .sbx-wtool__${cls}`);
+    if (found) head.append(found.cloneNode(true));
+  }
+  head.append(wtoolPart('span', 'sbx-wtool__detail'));
+  run.append(head, wtoolPart('div', 'sbx-wtool__run'));
+  return run;
+}
+
+/**
+ * Two neighbours into one card, in the later one's place: that entry is the one
+ * a page loaded above is held in place by — see joinToolRuns.
+ */
+function joinCards(first, second) {
+  const from = first.parentElement;
+  const run = [first, second].find(el => el.dataset.run) || makeRun(first);
+  const list = run.querySelector(':scope > .sbx-wtool__run');
+  if (run !== second) second.before(run);
+  if (first !== run) list.prepend(makeRow(first));
+  if (second.dataset.run && second !== run) {
+    list.append(...second.querySelectorAll(RUN_ROWS));
+    second.remove();
+  } else if (second !== run) {
+    list.append(makeRow(second));
+  }
+  if (from !== run.parentElement && !from.querySelector(':scope > :not(.jsonl-when)')) from.remove();
+  paintRun(run);
+  return run;
+}
+
+/**
+ * Calls of one tool with nothing between them, each run as one card. Safe to
+ * run again: it is, after everything that adds to a transcript.
+ */
+function joinCardRuns(container) {
+  let last = null;
+  for (const entry of Array.from(container.children)) {
+    if (!entry.classList.contains('jsonl-entry')) { last = null; continue; }
+    for (const el of Array.from(entry.children)) {
+      if (el.classList.contains('jsonl-when')) continue;
+      const key = runKey(el);
+      if (key && last && runKey(last) === key) last = joinCards(last, el);
+      else last = key ? el : null;
+    }
+  }
 }
 
 /** A card as its own transcript entry, marked so a run of them can sit closer. */
@@ -1646,10 +2393,90 @@ function markToolDuration(toolEl, ms) {
     header.appendChild(took);
   }
   took.textContent = formatDuration(ms);
+  // An ordinary one is there for whoever points at the row.
+  took.classList.toggle('is-long', ms >= LONG_CALL_MS);
 }
 
-/** WebSearch, WebFetch and ToolSearch: one colour, because they are one act. */
-const WEB_COLOR = '#5fc9d0';
+/** From here on a call was worth waiting for, and its row says how long. */
+const LONG_CALL_MS = 3000;
+
+// ── What an edit changed ──────────────────────────────────────────
+//
+// An Edit or a Write is a diff behind a row that counts its lines, as git
+// does. Drawn from the call at once, and again from the answer, which knows
+// where in the file it was — see edit-diff.js.
+
+/** Lines of one change drawn before the rest are only counted. */
+const DIFF_LINES = 1000;
+/** All these say is that it went well, which the row does by not saying otherwise. */
+const EDIT_WENT_WELL = /^\s*(The file .+ has been (updated|created|overwritten)|File created successfully at)[^\n]*\s*$/;
+
+function makeDiff(hunks) {
+  const el = document.createElement('div');
+  el.className = 'jsonl-diff';
+  let left = DIFF_LINES;
+  const blocks = rowsOf(hunks);
+  // Numbers are there for all of it or, from the call alone, for none.
+  el.classList.toggle('is-numbered', blocks.some(rows => rows.some(row => row.before != null || row.after != null)));
+  for (const rows of blocks) {
+    const block = document.createElement('div');
+    block.className = 'jsonl-diff__hunk';
+    for (const row of rows.slice(0, left)) {
+      const line = document.createElement('div');
+      line.className = `jsonl-diff__line is-${row.kind}`;
+      line.append(
+        wtoolPart('span', 'jsonl-diff__no', row.before ?? ''),
+        wtoolPart('span', 'jsonl-diff__no', row.after ?? ''),
+        wtoolPart('span', 'jsonl-diff__sign', { added: '+', deleted: '−', same: '' }[row.kind]),
+        wtoolPart('span', 'jsonl-diff__text', row.text),
+      );
+      block.append(line);
+    }
+    left -= Math.min(left, rows.length);
+    if (block.childNodes.length) el.append(block);
+  }
+  const rest = blocks.reduce((sum, rows) => sum + rows.length, 0) - DIFF_LINES;
+  if (rest > 0) el.append(wtoolPart('div', 'jsonl-diff__more', `+ ${plural(rest, 'more line')}`));
+  return el;
+}
+
+/** "+200 −50" at the right edge of the row; nothing for a side with no lines. */
+function markChangedLines(toolEl, hunks) {
+  const header = toolEl.querySelector('.jsonl-tool-header');
+  header.querySelector('.jsonl-tool-lines')?.remove();
+  const { added, deleted } = countLines(hunks);
+  if (!added && !deleted) return;
+  const el = wtoolPart('span', 'jsonl-tool-lines');
+  if (added) el.append(wtoolPart('span', 'is-added', `+${added}`));
+  if (deleted) el.append(wtoolPart('span', 'is-deleted', `−${deleted}`));
+  el.title = [added && `${plural(added, 'line')} added`, deleted && `${plural(deleted, 'line')} removed`].filter(Boolean).join(', ');
+  header.insertBefore(el, header.querySelector('.jsonl-tool-took'));
+}
+
+function fileChange(name, input) {
+  const hunks = hunksOfCall(name, input);
+  const el = toolBlock(TOOL_ICON[name], name, '<code>' + escHtml(shortPath(input.file_path)) + '</code>',
+    hunks.length ? makeDiff(hunks) : null);
+  el.dataset.fileChange = name;
+  markChangedLines(el, hunks);
+  return el;
+}
+
+/** The answer to an Edit or a Write: the diff as it was made, or why it was not. */
+function applyFileChange(toolEl, { content, isError, patch }) {
+  if (isError) toolEl.querySelector('.jsonl-tool-lines')?.remove();
+  else if (patch) markChangedLines(toolEl, patch);
+  const text = extractResultText(content);
+  const quiet = !isError && EDIT_WENT_WELL.test(text || '');
+  if (!patch?.length && quiet) return;
+  withToolContent(toolEl, (body) => {
+    if (patch?.length && !isError) {
+      body.querySelector('.jsonl-diff')?.remove();
+      body.prepend(makeDiff(patch));
+    }
+    if (!quiet) renderToolResult(content, body);
+  });
+}
 
 const toolRenderers = {
   Read(input) {
@@ -1659,37 +2486,17 @@ const toolRenderers = {
       const start = input.offset || 0;
       range = input.limit ? `:${start}-${start + input.limit}` : `:${start}`;
     }
-    return toolBlock(TOOL_COLOR.Read, 'Read', '<code>' + escHtml(shortPath(path) + range) + '</code>', null);
+    const el = toolBlock(TOOL_ICON.Read, 'Read', '<code>' + escHtml(shortPath(path) + range) + '</code>', null);
+    el.dataset.read = '1';
+    return el;
   },
 
   Edit(input) {
-    const path = input.file_path || '';
-    let content = null;
-    if (input.old_string != null && input.new_string != null) {
-      const diff = document.createElement('pre');
-      diff.className = 'jsonl-tool-diff';
-      let html = '';
-      for (const line of input.old_string.split('\n')) {
-        html += '<span class="jsonl-diff-del">- ' + escHtml(line) + '</span>\n';
-      }
-      for (const line of input.new_string.split('\n')) {
-        html += '<span class="jsonl-diff-add">+ ' + escHtml(line) + '</span>\n';
-      }
-      diff.innerHTML = html;
-      content = diff;
-    }
-    return toolBlock(TOOL_COLOR.Edit, 'Edit', '<code>' + escHtml(shortPath(path)) + '</code>', content);
+    return fileChange('Edit', input);
   },
 
   Write(input) {
-    const path = input.file_path || '';
-    const lines = (input.content || '').split('\n').length;
-    const detail = '<code>' + escHtml(shortPath(path)) + '</code> <span class="jsonl-tool-detail">' + lines + ' lines</span>';
-    let content = null;
-    if (input.content) {
-      content = makeCollapsible('jsonl-tool-result', 'Content', input.content, true);
-    }
-    return toolBlock(TOOL_COLOR.Write, 'Write', detail, content);
+    return fileChange('Write', input);
   },
 
   Bash(input) {
@@ -1701,11 +2508,12 @@ const toolRenderers = {
     // block is marked here and the stylesheet does the rest.
     pre.className = 'jsonl-tool-cmd-block jsonl-term__in';
     pre.textContent = cmd;
-    // The header is all there is while the call is folded, and "Bash" alone
-    // was the one row in the transcript you could not identify without opening
-    // it — every other tool names its file or its pattern.
+    // The header is all there is while the call is folded: what the command is
+    // for, in Claude's own words when it gave them. The command is a click away.
     const head = truncateCommand(cmd);
-    const el = toolBlock(TOOL_COLOR.Bash, 'Bash', head ? '<code>' + escHtml(head) + '</code>' : null, pre);
+    const said = previewLine(input.description, 140);
+    const el = toolBlock(TOOL_ICON.Bash, 'Bash', said ? escHtml(said) : head ? '<code>' + escHtml(head) + '</code>' : null, pre);
+    if (said) el.querySelector('.jsonl-tool-summary').title = cmd;
     el.classList.add('jsonl-tool-block--bash');
     return el;
   },
@@ -1715,12 +2523,12 @@ const toolRenderers = {
     const path = input.path || '';
     const sp = path ? shortPath(path) : '';
     const summary = '<code>' + escHtml(pattern) + (sp ? ' in ' + escHtml(sp) : '') + '</code>';
-    return toolBlock(TOOL_COLOR.Grep, 'Grep', summary, null);
+    return toolBlock(TOOL_ICON.Grep, 'Grep', summary, null);
   },
 
   Glob(input) {
     const pattern = input.pattern || '';
-    return toolBlock(TOOL_COLOR.Glob, 'Glob', '<code>' + escHtml(pattern) + '</code>', null);
+    return toolBlock(TOOL_ICON.Glob, 'Glob', '<code>' + escHtml(pattern) + '</code>', null);
   },
 
   Agent(input) {
@@ -1728,13 +2536,12 @@ const toolRenderers = {
     const type = input.subagent_type || '';
     const summary = (type ? '<span class="jsonl-tool-detail">' + escHtml(type) + '</span> ' : '')
       + escHtml(desc);
-    return toolBlock(TOOL_COLOR.Agent, 'Agent', summary, null);
+    return toolBlock(TOOL_ICON.Agent, 'Agent', summary, null);
   },
 
   // ── The three that leave the machine ────────────────────────────
   //
-  // Drawn as their own family, in one colour, because they are the one kind of
-  // call whose answer did not come from this computer. What they went looking
+  // The one kind of call whose answer did not come from this computer. What they went looking
   // for is the whole summary — a search you cannot read the query of is a row
   // that says only that some searching happened.
 
@@ -1745,7 +2552,7 @@ const toolRenderers = {
       + (domains.length
         ? ' <span class="jsonl-tool-detail">in ' + escHtml(domains.join(', ')) + '</span>'
         : '');
-    return toolBlock(WEB_COLOR, 'Search', summary, null);
+    return toolBlock(TOOL_ICON.WebSearch, 'Search', summary, null);
   },
 
   WebFetch(input) {
@@ -1757,14 +2564,14 @@ const toolRenderers = {
     const summary = '<code>' + escHtml(host) + '</code>'
       + (input.prompt ? ' <span class="jsonl-tool-detail">' + escHtml(truncateCommand(input.prompt)) + '</span>' : '');
     const content = url ? makeInlineContent('jsonl-tool-result', url) : null;
-    return toolBlock(WEB_COLOR, 'Fetch', summary, content);
+    return toolBlock(TOOL_ICON.WebFetch, 'Fetch', summary, content);
   },
 
   // Not a web call, but the same gesture: go and find out what is available
   // before using it. `select:` queries name the tools outright and read better
   // without the prefix.
   Skill(input) {
-    return toolBlock(WEB_COLOR, 'Skill', '<code>' + escHtml(input.skill || '') + '</code>', null);
+    return toolBlock('puzzle', 'Skill', '<code>' + escHtml(input.skill || '') + '</code>', null);
   },
   ExitPlanMode(input) {
     const plan = String(input.plan || '');
@@ -1772,15 +2579,15 @@ const toolRenderers = {
     body.className = 'jsonl-text';
     setRichText(body, plan);
     const title = plan.match(/^#+\s+(.+)$/m)?.[1] || previewLine(plan, 100);
-    return toolBlock(TOOL_COLOR.Read, 'Plan', '<span class="jsonl-tool-detail">' + escHtml(title) + '</span>', body);
+    return toolBlock('list-todo', 'Plan', '<span class="jsonl-tool-detail">' + escHtml(title) + '</span>', body);
   },
   ToolSearch(input) {
     const query = String(input.query || '');
     const select = query.startsWith('select:');
-    if (!select) return toolBlock(WEB_COLOR, 'Tools', '<code>' + escHtml(query) + '</code>', null);
+    if (!select) return toolBlock(TOOL_ICON.ToolSearch, 'Tools', '<code>' + escHtml(query) + '</code>', null);
     // The names themselves are what the row opens to.
     const names = query.slice(7);
-    return toolBlock(WEB_COLOR, 'Loaded tools',
+    return toolBlock(TOOL_ICON.ToolSearch, 'Loaded tools',
       '<span class="jsonl-tool-detail">' + escHtml(describeToolNames(names)) + '</span>',
       makeInlineContent('jsonl-tool-result', names.split(',').map(s => s.trim()).join('\n')));
   },
@@ -1817,7 +2624,7 @@ function renderMcpAction(name, input) {
     content = pre;
   }
 
-  return toolBlock('#c090e0', label, summary, content);
+  return toolBlock('globe', label, summary, content);
 }
 
 function renderToolUse(block) {
@@ -1838,11 +2645,11 @@ function renderToolUse(block) {
   // A server nobody here has heard of still has a name and a verb.
   const mcp = describeMcpCall(name, input);
   if (mcp) {
-    return toolBlock('#8888a0', mcp.label,
+    return toolBlock('plug', mcp.label,
       escHtml(mcp.verb) + (mcp.detail ? ' <span class="jsonl-tool-detail">' + escHtml(mcp.detail) + '</span>' : ''),
       makeCollapsible('jsonl-tool-result', name, input, true));
   }
-  return toolBlock('#8888a0', name, '', makeCollapsible('jsonl-tool-result', 'Input', input, true));
+  return toolBlock('wrench', name, '', makeCollapsible('jsonl-tool-result', 'Input', input, true));
 }
 
 function renderLocalCommand({ cmd, output }) {
@@ -1851,7 +2658,7 @@ function renderLocalCommand({ cmd, output }) {
   pre.textContent = cmd;
 
   const head = truncateCommand(cmd);
-  const el = toolBlock(TOOL_COLOR.Bash, 'Bash',
+  const el = toolBlock(TOOL_ICON.Bash, 'Bash',
     '<span class="jsonl-tool-detail">local</span>'
     + (head ? ' <code>' + escHtml(head) + '</code>' : ''), pre);
   // A command the user typed is the same two panes as one the model ran.
@@ -2156,9 +2963,6 @@ const EXIT_CODE = /^\s*Exit code (\d+)\b/;
 
 /**
  * Say on the row that this one came back failed, and with what status.
- *
- * The bullet is recoloured rather than overridden in CSS: the renderers set it
- * inline, per tool, and a stylesheet rule would have to out-shout them.
  */
 function markToolFailed(toolEl, content) {
   // A card says so with its own pip — see setWootonStatus.
@@ -2168,8 +2972,6 @@ function markToolFailed(toolEl, content) {
   }
   if (!toolEl || toolEl.classList.contains('jsonl-tool-block--failed')) return;
   toolEl.classList.add('jsonl-tool-block--failed');
-  const bullet = toolEl.querySelector('.jsonl-tool-bullet');
-  if (bullet) bullet.style.color = 'var(--red-500)';
 
   const header = toolEl.querySelector('.jsonl-tool-header');
   if (!header) return;
@@ -2196,7 +2998,7 @@ function unwrapResult(data) {
   const wrapped = data && typeof data === 'object' && !Array.isArray(data)
     && 'content' in data && 'isError' in data;
   return wrapped
-    ? { content: data.content, isError: !!data.isError }
+    ? { content: data.content, isError: !!data.isError, ...(data.patch && { patch: data.patch }) }
     : { content: data, isError: false };
 }
 
@@ -2246,15 +3048,58 @@ function markToolWeight(toolEl, content) {
     + ` — roughly ${tokens.toLocaleString()} tokens of context`;
 }
 
+/** A line of a file as Read answers with it: its number, then the text. */
+const NUMBERED = /^ *\d+[\t→]/;
+
+/**
+ * How much of a file a Read brought back. Counted from the answer, without the
+ * numbers it puts before each line; null when it is not lines of a file — a
+ * picture, a PDF, a note that nothing changed since the last look.
+ */
+function readSize(content) {
+  let lines = 0;
+  let bytes = 0;
+  const encoder = new TextEncoder();
+  for (const line of (extractResultText(content) || '').split('\n')) {
+    const number = NUMBERED.exec(line);
+    if (!number) continue;
+    lines++;
+    bytes += encoder.encode(line).length - encoder.encode(number[0]).length + 1;
+  }
+  return lines ? { lines, bytes: bytes - 1 } : null;
+}
+
+function formatBytes(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function markReadSize(toolEl, content) {
+  const header = toolEl?.dataset?.read && toolEl.querySelector('.jsonl-tool-header');
+  const size = header && readSize(content);
+  if (!size) return;
+  header.querySelector('.jsonl-tool-size')?.remove();
+  header.insertBefore(wtoolPart('span', 'jsonl-tool-size', `${plural(size.lines, 'line')} · ${formatBytes(size.bytes)}`),
+    header.querySelector('.jsonl-tool-took'));
+}
+
 /** The tool's answer, into the call it belongs to, marked if it failed. */
 function applyToolResult(toolEl, data) {
   // A WootonPad tool card draws its answer itself — subjects, rows and pip.
-  if (toolEl?.dataset?.wtool === 'memory') return applyMemoryResult(toolEl, data);
-  if (toolEl?.dataset?.wtool === 'service') return applyServiceResult(toolEl, data);
-  if (toolEl?.dataset?.wtool) return applyWootonResult(toolEl, data);
-  const { content, isError } = unwrapResult(data);
-  withToolContent(toolEl, (body) => renderToolResult(content, body));
+  const kind = toolEl?.dataset?.wtool;
+  if (kind) {
+    const apply = { memory: applyMemoryResult, service: applyServiceResult }[kind] || applyWootonResult;
+    const failed = apply(toolEl, data);
+    if (toolEl.classList.contains('is-row')) settleRow(toolEl, failed);
+    return failed;
+  }
+  const answer = unwrapResult(data);
+  const { content, isError } = answer;
+  if (toolEl.dataset?.fileChange) applyFileChange(toolEl, answer);
+  else withToolContent(toolEl, (body) => renderToolResult(content, body));
   if (isError) markToolFailed(toolEl, content);
+  else markReadSize(toolEl, content);
   markToolWeight(toolEl, content);
   markToolShots(toolEl);
   return isError;
@@ -2322,17 +3167,17 @@ function markToolShots(toolEl) {
 // guessing from the output.
 
 /** Every tool that draws its own row, and the colour it draws it in. */
-const TOOL_COLOR = {
-  Read: '#8888a0',
-  Edit: '#e0a040',
-  Write: '#60c060',
-  Bash: '#80c0e0',
-  Grep: '#c090e0',
-  Glob: '#c090e0',
-  Agent: '#f0a050',
-  WebSearch: WEB_COLOR,
-  WebFetch: WEB_COLOR,
-  ToolSearch: WEB_COLOR,
+const TOOL_ICON = {
+  Read: 'eye',
+  Edit: 'pencil',
+  Write: 'file-plus',
+  Bash: 'terminal',
+  Grep: 'search',
+  Glob: 'search',
+  Agent: 'bot',
+  WebSearch: 'globe',
+  WebFetch: 'globe',
+  ToolSearch: 'wrench',
 };
 
 /**
@@ -2434,7 +3279,7 @@ function renderOrphanResult(content, opts = {}) {
   renderToolResult(content, body);
 
   const el = toolBlock(
-    (name && TOOL_COLOR[name]) || '#8888a0',
+    (name && TOOL_ICON[name]) || 'wrench',
     name ? `${name} result` : 'Tool result',
     summary,
     body.children.length ? body : null,
@@ -2452,7 +3297,7 @@ function renderOrphanResult(content, opts = {}) {
   }
   // The answer as it arrived, for a card that adopts it — a card redraws the
   // text itself rather than taking this block's folded rendering of it.
-  orphanPayloads.set(el, { content, isError: !!opts.isError });
+  orphanPayloads.set(el, { content, isError: !!opts.isError, patch: patchOf(raw) });
   return collapseToolBlock(el);
 }
 
@@ -2478,9 +3323,9 @@ function adoptOrphanResults(container) {
     const call = container.querySelector(`[data-tool-use-id="${CSS.escape(id)}"]`);
     if (!call || !call.classList.contains('jsonl-tool-block')) continue;
 
-    if (call.dataset.wtool) {
-      // A WootonPad card draws the answer itself, from the answer as it came.
-      applyWootonResult(call, orphanPayloads.get(orphan)
+    if (call.dataset.wtool || call.dataset.fileChange) {
+      // A card and an edit draw the answer themselves, from the answer as it came.
+      applyToolResult(call, orphanPayloads.get(orphan)
         || { content: orphan.textContent || '', isError: !!orphan.dataset.orphanError });
       const entry = orphan.parentElement;
       orphan.remove();
@@ -2497,6 +3342,7 @@ function adoptOrphanResults(container) {
       return target.textContent || '';
     });
     if (orphan.dataset.orphanError) markToolFailed(call, text);
+    else markReadSize(call, orphanPayloads.get(orphan)?.content);
     markToolShots(call);
     if (!call.classList.contains('jsonl-tool-block--foldable')) collapseToolBlock(call);
 
@@ -2505,7 +3351,9 @@ function adoptOrphanResults(container) {
     const entry = orphan.parentElement;
     orphan.remove();
     if (entry?.classList.contains('jsonl-entry') && !entry.children.length) entry.remove();
-  }  joinToolRuns(container);
+  }
+  joinToolRuns(container);
+  joinCardRuns(container);
 }
 
 /**
@@ -2583,7 +3431,7 @@ export {
   // that is a decision rather than markup.
   toolFromResult,
   resultCost,
-  unwrapResult,
+  unwrapResult, readSize,
   renderUserPrompt,
   mergeLocalCommandEntries,
   refreshWhen,
@@ -2954,7 +3802,7 @@ function renderViewItems(items, toolResults, opts) {
         // The workspace assistant acting on the app. Also its own entry rather
         // than a row in the run — see renderWootonCard.
         if (isCardCall(item.name, item.input)) {
-          const card = renderCallCard({ name: item.name, input: item.input, id: item.id });
+          const card = renderCallCard({ name: item.name, input: item.input, id: item.id }, { at });
           if (item.id && toolResults?.has(item.id)) {
             applyToolResult(card, toolResults.get(item.id));
             toolResults.delete(item.id);
@@ -3253,7 +4101,7 @@ function renderJsonlEntry(entry, toolResultMap, opts) {
       // above — see renderWootonCard.
       if (isCardCall(block.name, block.input)) {
         group = null;
-        const card = renderCallCard(block);
+        const card = renderCallCard(block, { at: ts ? new Date(ts).getTime() : undefined });
         if (block.id && toolResultMap?.has(block.id)) {
           const resultData = toolResultMap.get(block.id);
           toolResultMap.delete(block.id);
@@ -3316,4 +4164,4 @@ function renderJsonlEntry(entry, toolResultMap, opts) {
 
 export { renderJsonlEntry, noteLaunchedAgent, noteCompact, paintTasks, markRewindable, shrink, openLightbox };
 
-export { renderViewItems };
+export { renderViewItems, joinCardRuns };

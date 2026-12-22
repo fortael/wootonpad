@@ -118,7 +118,7 @@ import SbIcon from './SbIcon.vue';
 import TaskText from './TaskText.vue';
 import TreeGlyph from './TreeGlyph.vue';
 import { workOf, taskKeys, requestKeys, refUrl } from '../../../work-links.js';
-import { treeName, treeBranch } from '../worktrees.js';
+import { treeName, treeBranch, placeAt } from '../worktrees.js';
 import { sessionTitle, sessionSubtitle, sessionFirstPrompt, awaitingTitle } from '../session-title.js';
 import { tick, fastTick } from '../time-tick.js';
 
@@ -127,8 +127,8 @@ const sessionId = computed(() => session.value?.sessionId);
 
 /** The session's working tree, when there is something to say about it. */
 const tree = computed(() => {
-  const path = session.value?.projectPath;
-  const own = path && store.allProjects.find(p => p.projectPath === path);
+  const path = session.value?.group?.dir || session.value?.projectPath;
+  const own = path && placeAt(store.allProjects, path);
   if (!own?.tree) return null;
   const { tasks, links } = workOf(own.tree, where.value);
   const told = own.tree.alias || own.tree.icon || links.length || tasks.some(t => t.url);

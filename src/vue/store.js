@@ -90,6 +90,8 @@ export const store = reactive({
   // Settings panel
   settingsOpen: false,
   settingsScope: 'global',       // 'global' | 'project'
+  // Opened for the sake of one field: { tab, field, notice }.
+  settingsFocus: null,
   settingsProjectPath: null,
 
   // Main area panel visibility (Vue-owned — do not touch via innerHTML/style directly)

@@ -45,6 +45,8 @@ Wooton Pad is a desktop app that gives you a unified view of all your Claude Cod
   - **AI Commit Messages** — Generate commit messages with Claude from the project panel, with short/detailed/conventional style options.
   - **Docker Container Monitoring** — See running container status for each project directly in the project panel.
   - **GitLab Integration** — Connect a GitLab token in settings to pull avatars and enrich project metadata.
+  - **Task and Merge Request Statuses** — Links saved with a worktree show how they stand, updated on a button through `gh`, `glab` or a token.
+  - **Readable MCP Answers** — What Jira, GitLab, GitHub, Gmail, Slack, Kibana, Grafana, Sentry, Notion and others answer is shown as cards, tables and charts instead of JSON.
   - **File Tree Navigation** — Browse the full project directory tree in the side panel, open any file for viewing.
   - **Usage & Cost Tracking** — Token consumption and cost per account, refreshed on demand.
   - **Custom Fonts** — Configure the terminal and UI font in Global Settings.
@@ -55,7 +57,7 @@ Wooton Pad is a desktop app that gives you a unified view of all your Claude Cod
 
 ### Download
 
-Grab the latest macOS build (Apple Silicon) from the releases page:
+Grab the latest build for macOS (Apple Silicon), Windows or Linux (AppImage and deb, x64 and arm64) from the releases page:
 
 **[Download Wooton Pad](https://github.com/dabbleton/wootonpad/releases/latest)**
 
@@ -166,7 +168,7 @@ npm run electron
 ```bash
 npm run build:mac     # DMG (arm64)
 npm run build:win     # NSIS installer (x64 + arm64)
-npm run build:linux   # AppImage + deb (x64 + arm64)
+npm run build:linux   # AppImage + deb (for this machine's architecture)
 ```
 
 Output goes to `dist/`.

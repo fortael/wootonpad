@@ -33,6 +33,10 @@ const ICONS = [
   'paperclip', 'file',
   // SDK chat — Remote Control
   'smartphone',
+  // Rows of tool calls — TOOL_ICON in message-render.js
+  'file-plus',
+  // Saved links, one up or down — WorkLinks.vue
+  'chevron-up',
   // Cards for well-known MCP services — mcp-tools.js
   'hash', 'mail', 'table', 'file-text', 'code', 'git-pull-request', 'pen-tool', 'bug',
   // Board — the summarizer's focus flag
@@ -46,6 +50,8 @@ const ICONS = [
   // What a working tree can be marked with
   // Saved links of a tree, and how they stand
   'link', 'ticket', 'git-merge', 'git-pull-request-closed', 'git-pull-request-draft',
+  // How far along a task is — task-stage.js
+  'circle-dashed', 'circle-pause', 'hammer', 'flask-conical', 'eye',
   ...TREE_ICONS,
 ];
 

@@ -7,13 +7,13 @@ const { stripInheritedClaudeEnv, isNested } = require('../claude-env');
 // own. Copied from a real process rather than invented.
 const NESTED = {
   PATH: '/usr/bin:/bin',
-  HOME: '/Users/zakhar',
+  HOME: '/Users/demo',
   ANTHROPIC_BASE_URL: 'https://api.anthropic.com',
   CLAUDECODE: '1',
   CLAUDE_CODE_ENTRYPOINT: 'claude-desktop',
   CLAUDE_CODE_CHILD_SESSION: '1',
   CLAUDE_CODE_DISABLE_TERMINAL_TITLE: '1',
-  CLAUDE_CODE_SESSION_ID: 'ddf5ff9a-995b-4dd3-8895-12329612efde',
+  CLAUDE_CODE_SESSION_ID: '5e6f7a8b-1111-4222-8333-444444444444',
   CLAUDE_CODE_HOST_SESSION_ID: 'local_a3455856',
   CLAUDE_CODE_MESSAGING_TOKEN: 'bf64314a98a52b27a86d2a44aadd048c',
   CLAUDE_CODE_MESSAGING_SOCKET: '/tmp/cc-socks/54090.sock',
@@ -60,7 +60,7 @@ test("a parent's session identity does not survive", () => {
 test('everything that is not Claude’s is left alone', () => {
   const out = stripInheritedClaudeEnv(NESTED);
   assert.equal(out.PATH, '/usr/bin:/bin');
-  assert.equal(out.HOME, '/Users/zakhar');
+  assert.equal(out.HOME, '/Users/demo');
   // Credentials and endpoints are the user's, not a session's.
   assert.equal(out.ANTHROPIC_BASE_URL, 'https://api.anthropic.com');
 });
@@ -70,11 +70,11 @@ test('everything that is not Claude’s is left alone', () => {
 test('deliberate configuration survives the strip', () => {
   const out = stripInheritedClaudeEnv({
     ...NESTED,
-    CLAUDE_CONFIG_DIR: '/Users/zakhar/.wootonpad/accounts/acc-1',
+    CLAUDE_CONFIG_DIR: '/Users/demo/.wootonpad/accounts/acc-1',
     CLAUDE_CODE_USE_BEDROCK: '1',
     CLAUDE_CODE_MAX_OUTPUT_TOKENS: '8192',
   });
-  assert.equal(out.CLAUDE_CONFIG_DIR, '/Users/zakhar/.wootonpad/accounts/acc-1');
+  assert.equal(out.CLAUDE_CONFIG_DIR, '/Users/demo/.wootonpad/accounts/acc-1');
   assert.equal(out.CLAUDE_CODE_USE_BEDROCK, '1');
   assert.equal(out.CLAUDE_CODE_MAX_OUTPUT_TOKENS, '8192');
 });
