@@ -7,9 +7,12 @@ const { execFileSync } = require('child_process');
 const { createWorktrees, groupTrees, ALIAS_FILE, GLYPH_FILE } = require('../worktrees');
 const { TREE_ICONS, TREE_COLORS } = require('../tree-icons');
 
+/** Files called `name` anywhere under `dir` (`find` is another tool on Windows). */
+const filesNamed = (dir, name) => fs.readdirSync(dir, { recursive: true }).filter(f => path.basename(f) === name);
+
 /** A repository with two linked trees: one beside it, one somewhere else. */
 function repo(t) {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wooton-trees-')));
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'wooton-trees-')));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const main = path.join(home, 'app');
   fs.mkdirSync(main);
@@ -56,7 +59,7 @@ test('an icon and a color are kept beside the alias, and only known ones', (t) =
   groupTrees(projects, { worktrees: trees, hidden: new Set(), parents: {}, remember() {}, entry: p => ({ projectPath: p, sessions: [] }) });
   assert.equal(projects.get(beside).tree.color, 'blue');
   trees.setGlyph(beside, {});
-  assert.ok(!execFileSync('find', [path.join(main, '.git'), '-name', GLYPH_FILE]).toString());
+  assert.deepEqual(filesNamed(path.join(main, '.git'), GLYPH_FILE), []);
   assert.equal(git('status', '--porcelain'), '');
 });
 
@@ -83,7 +86,7 @@ test('an alias is kept in git, invisible to status, and leaves with the tree', (
   git('worktree', 'remove', beside);
   trees.forget();
   assert.equal(trees.treesOf(main).length, 2);
-  assert.ok(!execFileSync('find', [path.join(main, '.git'), '-name', ALIAS_FILE]).toString());
+  assert.deepEqual(filesNamed(path.join(main, '.git'), ALIAS_FILE), []);
   assert.equal(trees.setAlias(os.tmpdir(), 'x').ok, false);
 });
 

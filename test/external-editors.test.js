@@ -7,6 +7,8 @@ const { execFileSync, execFile } = require('child_process');
 const e = require('../external-editors');
 const { createEditorLauncher } = require('../editor-launcher');
 
+const posixOnly = { skip: process.platform === 'win32' && 'macOS and Linux only: Windows offers no external editor' };
+
 const fakeFs = (dirs, files = []) => ({
   readdirSync: (d) => { if (!dirs[d]) throw new Error('ENOENT'); return dirs[d]; },
   existsSync: f => files.includes(f),
@@ -35,7 +37,7 @@ test('first changed line', () => {
   assert.equal(e.firstChangedLine('a\nb\nc', 'a'), 1);
 });
 
-test('a file stays inside its project', () => {
+test('a file stays inside its project', posixOnly, () => {
   assert.equal(e.fileInside('/p', 'src/a.js'), '/p/src/a.js');
   for (const bad of ['../x', '/etc/passwd', 'a/../../x', '', 'a\0b']) assert.equal(e.fileInside('/p', bad), null);
 });
@@ -57,7 +59,7 @@ test('commands per editor', () => {
   assert.deepEqual(of('folder', file), [['open', ['-a', '/A.app', '/p/a']]]);
 });
 
-test('VS Code windows that already hold the project', () => {
+test('VS Code windows that already hold the project', posixOnly, () => {
   const io = {
     realpath: p => p.replace('/link', '/code'),
     readText: () => JSON.stringify({ folders: [{ path: '../code/app' }, { path: '/z' }] }),

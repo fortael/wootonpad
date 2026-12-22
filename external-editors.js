@@ -43,10 +43,12 @@ const EDITORS = [
  * @returns {Array<{id, label, kind, app: string|null, bin: string}>}
  */
 function findEditors({ platform, home, envPath = '', fs }) {
+  // Both platforms searched here are POSIX, whatever this process runs on.
+  const { join } = path.posix;
   const found = [];
   if (platform === 'darwin') {
     const bundles = [];
-    for (const dir of ['/Applications', path.join(home, 'Applications')]) {
+    for (const dir of ['/Applications', join(home, 'Applications')]) {
       let names = [];
       try { names = fs.readdirSync(dir); } catch { continue; }
       for (const name of names.filter(n => n.endsWith('.app')).sort()) bundles.push({ dir, name });
@@ -54,8 +56,8 @@ function findEditors({ platform, home, envPath = '', fs }) {
     for (const editor of EDITORS) {
       for (const { dir, name } of bundles) {
         if (!editor.apps.test(name.slice(0, -4))) continue;
-        const app = path.join(dir, name);
-        const bin = path.join(app, editor.inApp || `Contents/MacOS/${editor.bin}`);
+        const app = join(dir, name);
+        const bin = join(app, editor.inApp || `Contents/MacOS/${editor.bin}`);
         // Only the launcher of an app opened with `open -a` may be missing.
         if (editor.kind !== 'folder' && !fs.existsSync(bin)) continue;
         found.push({ id: editor.id, label: editor.label, kind: editor.kind, data: editor.data, app, bin });
@@ -65,8 +67,8 @@ function findEditors({ platform, home, envPath = '', fs }) {
   } else if (platform === 'linux') {
     const dirs = envPath.split(':').filter(Boolean);
     for (const editor of EDITORS) {
-      const dir = dirs.find(d => fs.existsSync(path.join(d, editor.bin)));
-      if (dir) found.push({ id: editor.id, label: editor.label, kind: editor.kind, data: editor.data, app: null, bin: path.join(dir, editor.bin) });
+      const dir = dirs.find(d => fs.existsSync(join(d, editor.bin)));
+      if (dir) found.push({ id: editor.id, label: editor.label, kind: editor.kind, data: editor.data, app: null, bin: join(dir, editor.bin) });
     }
   }
   return found;
